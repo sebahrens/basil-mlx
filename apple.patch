@@ -85,7 +85,7 @@ index 51d3ca4..9a1ba05 100644
 +    dtype = torch.bfloat16 if torch.device(device).type == "cuda" else torch.float32
 +    model.to(device=device, dtype=dtype)
 diff --git src/basil_infer/samplers.py src/basil_infer/samplers.py
-index 3b498be..63ba8ec 100644
+index 3b498be..4f6b52f 100644
 --- src/basil_infer/samplers.py
 +++ src/basil_infer/samplers.py
 @@ -4,0 +5 @@ import time
@@ -151,10 +151,11 @@ index 3b498be..63ba8ec 100644
 +    return bool((valid & frozen & (tokens == stop_id) & (open_prefix == 0)).any())
 +
 +
-@@ -355,0 +392,2 @@ def generate_gated_orderfree(
+@@ -355,0 +392,3 @@ def generate_gated_orderfree(
 +    early_stop: bool = False,
 +    on_block: Callable[[tuple[int, ...]], BlockDecision] | None = None,
-@@ -357 +395,7 @@ def generate_gated_orderfree(
++    draft_policy_factory: Callable | None = None,
+@@ -357 +396,7 @@ def generate_gated_orderfree(
 -    """Confidence/Entropy-Gated Order-Free Self-Speculative Decoding (1 pass/iter, 0 leakage)."""
 +    """Decode with gated order-free drafts and optionally stop at a committed EOS prefix.
 +
@@ -163,40 +164,46 @@ index 3b498be..63ba8ec 100644
 +    cap take precedence, so neither calls the callback. A fixed prefix counts
 +    toward the cap and leaves at least one position for sampling in its block.
 +    """
-@@ -364,0 +409 @@ def generate_gated_orderfree(
+@@ -364,0 +410 @@ def generate_gated_orderfree(
 +    stats.finish_reason = "length" if budget == max_new_tokens else "context_length"
-@@ -385 +430 @@ def generate_gated_orderfree(
+@@ -385 +431 @@ def generate_gated_orderfree(
 -    lat_cur_buf = torch.empty((1, B_sz, engine.hidden_size), dtype=torch.bfloat16, device=device)
 +    lat_cur_buf = _latent_buffer(engine)
-@@ -386,0 +432 @@ def generate_gated_orderfree(
+@@ -386,0 +433,2 @@ def generate_gated_orderfree(
++    policy = draft_policy_factory() if draft_policy_factory is not None else None
 +    next_prefix: tuple[int, ...] = ()
-@@ -391,0 +438,2 @@ def generate_gated_orderfree(
+@@ -391,0 +440,2 @@ def generate_gated_orderfree(
 +        if next_prefix:
 +            x0[0, lo:lo + len(next_prefix)] = torch.tensor(next_prefix, dtype=torch.long, device=device)
-@@ -393 +441 @@ def generate_gated_orderfree(
+@@ -393 +443 @@ def generate_gated_orderfree(
 -        valid = (cols >= p_len) & (cols < end_pos)
 +        valid = (cols >= max(p_len, lo + len(next_prefix))) & (cols < end_pos)
-@@ -407 +455 @@ def generate_gated_orderfree(
+@@ -407 +457 @@ def generate_gated_orderfree(
 -        lat_cur_buf.copy_(lat0[0:1])
 +        latent = _select_latent(lat_cur_buf, lat0, 0)
-@@ -443 +491,3 @@ def generate_gated_orderfree(
+@@ -443 +493,3 @@ def generate_gated_orderfree(
 -            if n_open <= 0:
 +            if n_open <= 0 or (
 +                early_stop and _has_frozen_stop_prefix(xt[0], valid, frozen, inf.stop_id)
 +            ):
-@@ -475 +525 @@ def generate_gated_orderfree(
+@@ -459,0 +512,2 @@ def generate_gated_orderfree(
++            if policy is not None:
++                m = min(m, policy.cap)
+@@ -475 +529 @@ def generate_gated_orderfree(
 -                nodes_xt_buf[:n_nodes], b, nodes_alpha_buf[:n_nodes], lat_cur_buf
 +                nodes_xt_buf[:n_nodes], b, nodes_alpha_buf[:n_nodes], latent
-@@ -523,0 +574,3 @@ def generate_gated_orderfree(
+@@ -522,0 +577,5 @@ def generate_gated_orderfree(
++            if policy is not None:
++                policy.observe(m, accepted_extra)
++
 +            if early_stop and n_open > 0 and _has_frozen_stop_prefix(xt[0], valid, frozen, inf.stop_id):
 +                break
-+
-@@ -532 +585 @@ def generate_gated_orderfree(
+@@ -532 +591 @@ def generate_gated_orderfree(
 -            lat_cur_buf.copy_(lat_out[next_node_idx : next_node_idx + 1])
 +            latent = _select_latent(lat_cur_buf, lat_out, next_node_idx)
-@@ -539,0 +593 @@ def generate_gated_orderfree(
+@@ -539,0 +599 @@ def generate_gated_orderfree(
 +            stats.finish_reason = "stop"
-@@ -541,0 +596,8 @@ def generate_gated_orderfree(
+@@ -541,0 +602,8 @@ def generate_gated_orderfree(
 +        if on_block is not None and b < last_block:
 +            decision = on_block(tuple(generated))
 +            if not decision.continue_generation:
@@ -205,10 +212,10 @@ index 3b498be..63ba8ec 100644
 +            next_prefix = decision.next_prefix
 +            if len(next_prefix) >= min(B_sz, end_pos - hi) or inf.stop_id in next_prefix:
 +                raise ValueError("fixed prefix must leave room for sampling and cannot contain EOS")
-@@ -641,0 +704 @@ def generate_ancestral(
+@@ -641,0 +710 @@ def generate_ancestral(
 +    stats.finish_reason = "length" if budget == max_new_tokens else "context_length"
-@@ -654 +717 @@ def generate_ancestral(
+@@ -654 +723 @@ def generate_ancestral(
 -    use_f64 = inf.args.sampling_use_float64
 +    use_f64 = inf.args.sampling_use_float64 and device.type != "mps"
-@@ -694,0 +758 @@ def generate_ancestral(
+@@ -694,0 +764 @@ def generate_ancestral(
 +            stats.finish_reason = "stop"

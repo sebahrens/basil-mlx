@@ -23,7 +23,8 @@ def main():
         if digest(target) == EXPECTED:
             print("Pinned Apple sources already installed.")
             return
-        raise SystemExit("Unexpected src directory. Move it aside before running setup.")
+        if digest(target) != PREVIOUS:
+            raise SystemExit("Unexpected src directory. Move it aside before running setup.")
     with TemporaryDirectory(dir=ROOT, prefix=".basil-") as temp:
         def git(*args):
             run(["git", *args], cwd=temp, check=True)
@@ -35,11 +36,19 @@ def main():
         src = Path(temp) / "src"
         if digest(src) != EXPECTED:
             raise SystemExit("Patched Basil sources failed the integrity check.")
-        src.rename(target)
+        if target.exists():
+            # Only the sampler differs from the previous pinned installation.
+            sampler = Path("basil_infer/samplers.py")
+            if target.is_symlink() or (target / sampler.parent).is_symlink() or digest(target) != PREVIOUS:
+                raise SystemExit("Source changed during installation. No files replaced.")
+            (src / sampler).replace(target / sampler)
+        else:
+            src.rename(target)
     print("Installed pinned Basil inference sources in src.")
 
 
-EXPECTED = 'dd136713e93296f12370b3ba588083d6781ed8b09bae85b2fa9812e8147ae4a2'
+EXPECTED = 'f49dfd7d20f290bdd83ebcd5701c243ec52470f966b190f7f98a8fbc23103837'
+PREVIOUS = 'dd136713e93296f12370b3ba588083d6781ed8b09bae85b2fa9812e8147ae4a2'
 
 if __name__ == "__main__":
     main()
