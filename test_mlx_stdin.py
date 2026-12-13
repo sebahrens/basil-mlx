@@ -108,7 +108,7 @@ class CheckpointMLXCLI(unittest.TestCase):
             core.assert_called_once_with(checkpoint="tsd")
             gpu.assert_called_once_with(checkpoint="tsd")
             engine.gated_decoder(engine, [7], max_new_tokens=8)
-            draft.assert_called_once_with(engine, core.return_value, [7], max_new_tokens=8)
+            draft.assert_called_once_with(engine, core.return_value, [7], prompt_aware=False, max_new_tokens=8)
         with patch("basil_mlx.MLXEngine") as constructor:
             make_engine("baseline")
             constructor.assert_called_once_with(checkpoint="base")

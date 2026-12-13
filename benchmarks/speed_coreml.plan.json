@@ -1,0 +1,92 @@
+{
+  "compute_units": "CPU_AND_NE",
+  "prefix_capacity": 256,
+  "models": {
+    "stem": {
+      "preferred_ops": {
+        "CPU": 11
+      }
+    },
+    "recurrence": {
+      "preferred_ops": {
+        "ANE": 3
+      }
+    },
+    "layer-00-prefix-256": {
+      "preferred_ops": {
+        "ANE": 48
+      }
+    },
+    "layer-01-prefix-256": {
+      "preferred_ops": {
+        "ANE": 48
+      }
+    },
+    "layer-02-prefix-256": {
+      "preferred_ops": {
+        "ANE": 50
+      }
+    },
+    "layer-03-prefix-256": {
+      "preferred_ops": {
+        "ANE": 48
+      }
+    },
+    "layer-04-prefix-256": {
+      "preferred_ops": {
+        "ANE": 48
+      }
+    },
+    "layer-05-prefix-256": {
+      "preferred_ops": {
+        "ANE": 48
+      }
+    },
+    "layer-06-prefix-256": {
+      "preferred_ops": {
+        "ANE": 48
+      }
+    },
+    "layer-07-prefix-256": {
+      "preferred_ops": {
+        "ANE": 48
+      }
+    },
+    "layer-08-prefix-256": {
+      "preferred_ops": {
+        "ANE": 48
+      }
+    },
+    "layer-09-prefix-256": {
+      "preferred_ops": {
+        "ANE": 48
+      }
+    },
+    "layer-10-prefix-256": {
+      "preferred_ops": {
+        "ANE": 48
+      }
+    },
+    "layer-11-prefix-256": {
+      "preferred_ops": {
+        "ANE": 48
+      }
+    },
+    "layer-12-prefix-256": {
+      "preferred_ops": {
+        "ANE": 48
+      }
+    },
+    "layer-13-prefix-256": {
+      "preferred_ops": {
+        "ANE": 48
+      }
+    },
+    "output": {
+      "preferred_ops": {
+        "ANE": 14,
+        "CPU": 1
+      }
+    }
+  }
+}

@@ -242,7 +242,7 @@ def make_engine(name, *, checkpoint="base"):
     if name == "ane-prefill":
         from ane_prefill import AnePrefillEngine
         return AnePrefillEngine(checkpoint=checkpoint)
-    if name in ("coreml", "ane-draft"):
+    if name in ("coreml", "ane-draft", "ane-prompt"):
         from coreml_basil import CoreMLEngine
         core = CoreMLEngine(checkpoint=checkpoint)
         if name == "coreml":
@@ -250,7 +250,9 @@ def make_engine(name, *, checkpoint="base"):
         from ane_draft import generate_ane_draft
         gpu = make_engine("fast", checkpoint=checkpoint)
         gpu.drafter = core
-        gpu.gated_decoder = lambda engine, ids, **kw: generate_ane_draft(engine, core, ids, **kw)
+        gpu.gated_decoder = lambda engine, ids, **kw: generate_ane_draft(
+            engine, core, ids, prompt_aware=name == "ane-prompt", **kw
+        )
         return gpu
     if name == "fast":
         from fast_mlx import FastEngine
@@ -343,7 +345,7 @@ def main(argv=None):
     source.add_argument("--stdin", action="store_true", help="Reuse the model for prompts on stdin")
     parser.add_argument("--max-new-tokens", type=int, default=64)
     parser.add_argument("--engine", choices=("baseline", "fast", "int4", "int8", "shared", "prefill", "hybrid",
-                                              "packed4", "packed8", "fused", "fused-adaln", "coreml", "ane-prefill", "ane-draft"),
+                                              "packed4", "packed8", "fused", "fused-adaln", "coreml", "ane-prefill", "ane-draft", "ane-prompt"),
                         default="baseline")
     parser.add_argument("--checkpoint", choices=tuple(CHECKPOINTS), default="base",
                         help="Pinned checkpoint to load (default: base)")
@@ -364,7 +366,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.max_new_tokens < 1:
         parser.error("--max-new-tokens must be positive")
-    if args.engine in ("coreml", "ane-prefill", "ane-draft") and args.mode != "gated_of":
+    if args.engine in ("coreml", "ane-prefill", "ane-draft", "ane-prompt") and args.mode != "gated_of":
         parser.error("Core ML experiments require gated_of")
     if args.draft_cap is not None and args.mode != "gated_of":
         parser.error("--draft-cap is specific to gated_of")

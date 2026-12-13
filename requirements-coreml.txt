@@ -1,0 +1,7 @@
+# Optional. Install after requirements-apple.txt on Apple Silicon, macOS 15+.
+coremltools==9.0
+protobuf==7.37.0
+pyaml==26.7.0
+attrs==26.1.0
+cattrs==26.2.1
+scipy==1.18.1

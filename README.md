@@ -17,7 +17,9 @@ Run [Rhine AI Lab’s Basil-1B](https://github.com/Rhine-AI-Lab/basil) locally o
 
 **Start with `--engine fast`.** It reached **110.73 tokens/s** on an M3 Ultra across 30 warm requests. It combines compiled transformer blocks, GPU-resident latent state and a Metal kernel for vocabulary reduction.
 
-Both repositories contain the same code and benchmark records. Setup fetches the upstream Python source. The first run downloads the [base checkpoint](https://huggingface.co/Rhine-AI/basil-1b) separately, about 2 GB. You can use either repository as your checkout.
+**For a faster experiment**, try `--engine fused-adaln --draft-cap 1 --free-threshold 0.75 --max-free 16`. On the M3 Ultra it reached **166.05 tokens/s** on short questions and **163.46 tokens/s** on 48 separate math and code tasks. The latter scored 11/48, tying standard fast but solving different problems. The [paired speed and quality report](APPLE_SPEED.md) also covers packed weights, continuous batching and the Core ML Neural Engine prototypes.
+
+Setup fetches the upstream Python source. The first run downloads the [base checkpoint](https://huggingface.co/Rhine-AI/basil-1b) separately, about 2 GB. You can use either repository as your checkout.
 
 ## Quickstart
 
