@@ -235,6 +235,9 @@ def make_engine(name, *, checkpoint="base"):
     if name == "fast":
         from fast_mlx import FastEngine
         return FastEngine(checkpoint=checkpoint)
+    if name == "hybrid":
+        from hybrid_mlx import HybridEngine
+        return HybridEngine(checkpoint=checkpoint)
     if name in ("int4", "int8"):
         from quantized_mlx import QuantizedEngine
         return QuantizedEngine(int(name[-1]), checkpoint=checkpoint)
@@ -247,6 +250,37 @@ def make_engine(name, *, checkpoint="base"):
     if name != "baseline":
         raise ValueError(f"Unknown engine {name}")
     return MLXEngine(checkpoint=checkpoint)
+
+
+def configure_gated(engine, *, draft_cap=None, adaptive=False, device_sampler=False):
+    """Configure one fresh engine. Adaptive state is created anew for each request."""
+    if sum((draft_cap is not None, adaptive, device_sampler)) > 1:
+        raise ValueError("select one draft or sampler option")
+    if adaptive:
+        from functools import partial
+        from inspect import signature
+        from adaptive_draft import DraftPolicy
+        from basil_infer import samplers
+        if "draft_policy_factory" not in signature(samplers.generate_gated_orderfree).parameters:
+            raise RuntimeError("Run python setup_basil.py to upgrade the pinned sampler")
+        engine.gated_decoder = partial(samplers.generate_gated_orderfree, draft_policy_factory=DraftPolicy)
+    elif draft_cap is not None:
+        engine.buckets = (draft_cap + 1,)
+    elif device_sampler:
+        from device_sampler import generate_device
+        engine.gated_decoder = generate_device
+
+
+def decode(engine, prompt, *, mode, think, max_new_tokens):
+    decoder = getattr(engine, "gated_decoder", None)
+    if decoder is None:
+        return generate(engine, prompt, mode=mode, think=think, max_new_tokens=max_new_tokens)
+    if mode != "gated_of":
+        raise ValueError("custom sampling requires gated_of")
+    from basil_infer.samplers import DECODE_PRESETS
+    ids = engine.inf.build_prompt(prompt, max_new_tokens, think=think) if isinstance(prompt, str) else list(prompt)
+    tokens, stats = decoder(engine, ids, max_new_tokens=max_new_tokens, **DECODE_PRESETS[mode][1])
+    return engine.inf.decode(tokens, skip_special_tokens=False), stats
 
 
 def main(argv=None):
@@ -264,12 +298,17 @@ def main(argv=None):
     source.add_argument("prompt", nargs="?")
     source.add_argument("--stdin", action="store_true", help="Reuse the model for prompts on stdin")
     parser.add_argument("--max-new-tokens", type=int, default=64)
-    parser.add_argument("--engine", choices=("baseline", "fast", "int4", "int8", "shared", "prefill"),
+    parser.add_argument("--engine", choices=("baseline", "fast", "int4", "int8", "shared", "prefill", "hybrid"),
                         default="baseline")
     parser.add_argument("--checkpoint", choices=tuple(CHECKPOINTS), default="base",
                         help="Pinned checkpoint to load (default: base)")
     parser.add_argument("--mode", choices=("gated_of", "prefix_eb", "lossless"), default="gated_of")
-    parser.add_argument("--draft-cap", type=int, choices=(3, 5, 7, 11), default=None)
+    tuning = parser.add_mutually_exclusive_group()
+    tuning.add_argument("--draft-cap", type=int, choices=(3, 5, 7, 11), default=None)
+    tuning.add_argument("--adaptive-draft", action="store_true",
+                        help="Adjust draft width within each gated request (fast or hybrid)")
+    tuning.add_argument("--device-sampler", action="store_true",
+                        help="Use GPU verification decisions (fast or hybrid, gated_of)")
     parser.add_argument("--think", action="store_true",
                         help="Generate a native reasoning block before the final answer")
     parser.add_argument("--seed", type=int, help="Reset the MLX and Torch seeds for each prompt")
@@ -278,6 +317,10 @@ def main(argv=None):
         parser.error("--max-new-tokens must be positive")
     if args.draft_cap is not None and args.mode != "gated_of":
         parser.error("--draft-cap is specific to gated_of")
+    if (args.adaptive_draft or args.device_sampler) and (
+        args.engine not in ("fast", "hybrid") or args.mode != "gated_of"
+    ):
+        parser.error("adaptive drafting and device sampling require fast or hybrid with gated_of")
     if args.seed is not None and not 0 <= args.seed < 2**32:
         parser.error("--seed must be between 0 and 4294967295")
 
@@ -288,16 +331,16 @@ def main(argv=None):
         if engine is None:
             started = perf_counter()
             engine = make_engine(args.engine, checkpoint=args.checkpoint)
-            if args.draft_cap is not None:
-                engine.buckets = (args.draft_cap + 1,)
+            configure_gated(engine, draft_cap=args.draft_cap, adaptive=args.adaptive_draft,
+                            device_sampler=args.device_sampler)
             load_s = perf_counter() - started
         if args.seed is not None:
             mx.random.seed(args.seed)
             torch.manual_seed(args.seed)
         # The gated sampler resets the engine's KV cache for each request.
         started = perf_counter()
-        text, stats = generate(engine, prompt, mode=args.mode, think=args.think,
-                               max_new_tokens=args.max_new_tokens)
+        text, stats = decode(engine, prompt, mode=args.mode, think=args.think,
+                             max_new_tokens=args.max_new_tokens)
         if args.stdin:
             result = {
                 "text": text,

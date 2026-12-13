@@ -54,6 +54,23 @@ export PYTHONPATH=.:src
 | Try the [TSD checkpoint](https://huggingface.co/Rhine-AI/basil-1b-tsd) | Add `--checkpoint tsd --mode prefix_eb`. This downloads a second checkpoint. |
 | Run the 32-step PyTorch reference | `python basil_mac.py "Your question"` selects MPS when available and falls back to CPU. Add `--device cpu` to force CPU. |
 
+### Try the Mac optimizations
+
+Run `python setup_basil.py` again if upgrading from the first release. These options keep the original defaults intact.
+
+```bash
+# Fast decoding with parallel prefill for long prompts.
+python basil_mlx.py --engine hybrid --stdin --max-new-tokens 128 < prompts.txt
+
+# Adjust speculative width using recent verifier decisions.
+python basil_mlx.py --engine fast --adaptive-draft 'What is 15 percent of 240?'
+
+# Keep verification and draft construction on the Apple GPU.
+python basil_mlx.py --engine fast --device-sampler 'What is 17 times 23?'
+```
+
+Each line of `prompts.txt` should contain one complete prompt. Use either new sampler option with `--engine fast` or `--engine hybrid` and the default Gated-OF decoder. Choose at most one of `--draft-cap`, `--adaptive-draft` and `--device-sampler`. See the [speed and quality comparisons](MAC_TUNING.md) for tradeoffs.
+
 ### Keep the model warm
 
 Use `--stdin` to load the model once and handle one independent prompt per line.
