@@ -81,6 +81,8 @@ def measure(engine, case, seed, budget):
         filled = len(ids) % engine.B_sz + stats.tokens + int(stats.finish_reason == "stop")
         blocks = (filled + engine.B_sz - 1) // engine.B_sz
         transfer = dict(host_bytes=(blocks + stats.total_tree_nodes) * engine.B_sz * 12)
+    if hasattr(stats, "ane_calls"):
+        transfer.update({k: v for k, v in vars(stats).items() if k.startswith("ane_")})
     return dict(**transfer, seed=seed, prompt_tokens=len(ids), prompt_sha256=sha256(json.dumps(ids).encode()).hexdigest(),
                 revision=engine.checkpoint.revision, answer=text, expected=case.expected,
                 finish_reason=stats.finish_reason, tokens=stats.tokens, seconds=seconds,

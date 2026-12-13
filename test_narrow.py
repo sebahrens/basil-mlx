@@ -93,8 +93,21 @@ class NarrowDraftTests(unittest.TestCase):
                 self.assertEqual(stats.total_accepted, 9)
                 self.assertEqual(stats.total_free_commits, 0 if max_free == 1 else 5)
 
+    def test_coreml_rejects_prompt_overflow(self):
+        with patch("basil_mlx.make_engine") as load, redirect_stderr(StringIO()):
+            engine = load.return_value
+            engine.max_seq = 288
+            engine.inf.tokenizer.generation_prompt.return_value = [1] * 256
+            with self.assertRaises(SystemExit) as result:
+                main(["question", "--engine", "coreml", "--max-new-tokens", "33"])
+            self.assertEqual(result.exception.code, 2)
+
     def test_invalid_options_fail_before_loading(self):
         invalid_flags = (
+            ["--engine", "ane-draft", "--mode", "lossless"],
+            ["--engine", "ane-draft", "--free-threshold", "1"],
+            ["--engine", "coreml", "--mode", "prefix_eb"],
+            ["--engine", "ane-prefill", "--device-sampler"],
             ["--draft-cap", "0"],
             ["--draft-cap", "4"],
             ["--draft-cap", "12"],

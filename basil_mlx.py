@@ -233,6 +233,25 @@ class MLXEngine:
 
 def make_engine(name, *, checkpoint="base"):
     """Load only the optional implementation requested on the command line."""
+    if name in ("packed4", "packed8"):
+        from packed_mlx import PackedEngine
+        return PackedEngine(int(name[-1]), checkpoint=checkpoint)
+    if name in ("fused", "fused-adaln"):
+        from fused_mlx import FusedEngine
+        return FusedEngine(checkpoint=checkpoint, fuse_adaln=name == "fused-adaln")
+    if name == "ane-prefill":
+        from ane_prefill import AnePrefillEngine
+        return AnePrefillEngine(checkpoint=checkpoint)
+    if name in ("coreml", "ane-draft"):
+        from coreml_basil import CoreMLEngine
+        core = CoreMLEngine(checkpoint=checkpoint)
+        if name == "coreml":
+            return core
+        from ane_draft import generate_ane_draft
+        gpu = make_engine("fast", checkpoint=checkpoint)
+        gpu.drafter = core
+        gpu.gated_decoder = lambda engine, ids, **kw: generate_ane_draft(engine, core, ids, **kw)
+        return gpu
     if name == "fast":
         from fast_mlx import FastEngine
         return FastEngine(checkpoint=checkpoint)
@@ -323,7 +342,8 @@ def main(argv=None):
     source.add_argument("prompt", nargs="?")
     source.add_argument("--stdin", action="store_true", help="Reuse the model for prompts on stdin")
     parser.add_argument("--max-new-tokens", type=int, default=64)
-    parser.add_argument("--engine", choices=("baseline", "fast", "int4", "int8", "shared", "prefill", "hybrid"),
+    parser.add_argument("--engine", choices=("baseline", "fast", "int4", "int8", "shared", "prefill", "hybrid",
+                                              "packed4", "packed8", "fused", "fused-adaln", "coreml", "ane-prefill", "ane-draft"),
                         default="baseline")
     parser.add_argument("--checkpoint", choices=tuple(CHECKPOINTS), default="base",
                         help="Pinned checkpoint to load (default: base)")
@@ -335,15 +355,17 @@ def main(argv=None):
     tuning.add_argument("--device-sampler", action="store_true",
                         help="Use GPU verification decisions (fast or hybrid, gated_of)")
     parser.add_argument("--free-threshold", type=float, metavar="FLOAT",
-                        help="Set both free commit entropy thresholds from 0 to 2 (fast, gated_of)")
+                        help="Set both free commit entropy thresholds from 0 to 2 (fast, packed4, packed8 or a fused engine, gated_of)")
     parser.add_argument("--max-free", type=int, metavar="INT",
-                        help="Limit free commits per iteration from 1 to 32 (fast, gated_of)")
+                        help="Limit free commits per iteration from 1 to 32 (fast, packed4, packed8 or a fused engine, gated_of)")
     parser.add_argument("--think", action="store_true",
                         help="Generate a native reasoning block before the final answer")
     parser.add_argument("--seed", type=int, help="Reset the MLX and Torch seeds for each prompt")
     args = parser.parse_args(argv)
     if args.max_new_tokens < 1:
         parser.error("--max-new-tokens must be positive")
+    if args.engine in ("coreml", "ane-prefill", "ane-draft") and args.mode != "gated_of":
+        parser.error("Core ML experiments require gated_of")
     if args.draft_cap is not None and args.mode != "gated_of":
         parser.error("--draft-cap is specific to gated_of")
     if (args.adaptive_draft or args.device_sampler) and (
@@ -351,8 +373,8 @@ def main(argv=None):
     ):
         parser.error("adaptive drafting and device sampling require fast or hybrid with gated_of")
     if args.free_threshold is not None or args.max_free is not None:
-        if args.engine != "fast" or args.mode != "gated_of":
-            parser.error("--free-threshold and --max-free require fast with gated_of")
+        if args.engine not in ("fast", "packed4", "packed8", "fused", "fused-adaln") or args.mode != "gated_of":
+            parser.error("--free-threshold and --max-free require fast, packed4, packed8 or a fused engine with gated_of")
         if args.adaptive_draft or args.device_sampler:
             parser.error("free commit tuning is incompatible with adaptive drafting and device sampling")
         try:
@@ -376,6 +398,11 @@ def main(argv=None):
         if args.seed is not None:
             mx.random.seed(args.seed)
             torch.manual_seed(args.seed)
+        if args.engine == "coreml":
+            inf = engine.inf
+            prompt = inf.tokenizer.generation_prompt(inf.tokenizer.prompt_ids(prompt), args.think, inf.align_block)
+            if len(prompt) + args.max_new_tokens > engine.max_seq:
+                parser.error(f"Core ML prompt and output budget exceed {engine.max_seq} positions")
         # The gated sampler resets the engine's KV cache for each request.
         started = perf_counter()
         text, stats = decode(engine, prompt, mode=args.mode, think=args.think,

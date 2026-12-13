@@ -87,6 +87,10 @@ class CheckpointMLXCLI(unittest.TestCase):
             ("fast", "fast_mlx.FastEngine", ()),
             ("int4", "quantized_mlx.QuantizedEngine", (4,)),
             ("int8", "quantized_mlx.QuantizedEngine", (8,)),
+            ("packed4", "packed_mlx.PackedEngine", (4,)),
+            ("packed8", "packed_mlx.PackedEngine", (8,)),
+            ("coreml", "coreml_basil.CoreMLEngine", ()),
+            ("ane-prefill", "ane_prefill.AnePrefillEngine", ()),
             ("shared", "shared_prefix.SharedPrefixEngine", ()),
             ("prefill", "parallel_prefill.ParallelPrefillEngine", ()),
         )
@@ -94,6 +98,17 @@ class CheckpointMLXCLI(unittest.TestCase):
             with self.subTest(engine=name), patch(target) as constructor:
                 self.assertIs(make_engine(name, checkpoint="tsd"), constructor.return_value)
                 constructor.assert_called_once_with(*args, checkpoint="tsd")
+        for name in ("fused", "fused-adaln"):
+            with patch("fused_mlx.FusedEngine") as factory:
+                self.assertIs(make_engine(name), factory.return_value)
+                factory.assert_called_once_with(checkpoint="base", fuse_adaln=name == "fused-adaln")
+        with patch("coreml_basil.CoreMLEngine") as core, patch("fast_mlx.FastEngine") as gpu, \
+                patch("ane_draft.generate_ane_draft") as draft:
+            engine = make_engine("ane-draft", checkpoint="tsd")
+            core.assert_called_once_with(checkpoint="tsd")
+            gpu.assert_called_once_with(checkpoint="tsd")
+            engine.gated_decoder(engine, [7], max_new_tokens=8)
+            draft.assert_called_once_with(engine, core.return_value, [7], max_new_tokens=8)
         with patch("basil_mlx.MLXEngine") as constructor:
             make_engine("baseline")
             constructor.assert_called_once_with(checkpoint="base")
