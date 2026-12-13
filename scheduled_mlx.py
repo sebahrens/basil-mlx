@@ -2,6 +2,7 @@
 
 import mlx.core as mx
 
+from deep_fused_mlx import DeepFusedEngine
 from fused_mlx import FusedEngine
 
 
@@ -36,8 +37,11 @@ class ScheduleMixin:
         # The noisy forward reads each slot and materializes the pending writes
         # when it evaluates the host predictions and recurrent latent.
         result = super().forward_block(tokens, index, alpha, latent)
-        self._pending_cache_blocks = 0
+        self.cache_evaluated()
         return result
+
+    def cache_evaluated(self):
+        self._pending_cache_blocks = 0
 
 
 class ScheduledEngine(ScheduleMixin, FusedEngine):
@@ -45,3 +49,7 @@ class ScheduledEngine(ScheduleMixin, FusedEngine):
 
     def __init__(self, *, checkpoint="base"):
         super().__init__(checkpoint=checkpoint, fuse_adaln=True)
+
+
+class ScheduledDeepEngine(ScheduleMixin, DeepFusedEngine):
+    """Combine bounded cache scheduling with the BF16 residual and GELU kernels."""

@@ -119,6 +119,8 @@ def generate_swift(
             latent = None if previous_row < 0 else latents[previous_row:previous_row + 1]
             predictions, latents = _forward(engine, tokens, block, alpha, latent)
             mx.eval(predictions, latents)
+            if previous_row < 0 and hasattr(engine, "cache_evaluated"):
+                engine.cache_evaluated()
             for ptr, values in zip((drawn_ptr, scores_ptr, entropy_ptr), predictions, strict=True):
                 np.copyto(np.ctypeslib.as_array(ptr, shape=(rows * block_size,)).reshape(shape), np.asarray(values))
             return 0

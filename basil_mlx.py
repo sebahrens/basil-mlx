@@ -236,6 +236,12 @@ def make_engine(name, *, checkpoint="base"):
     if name == "scheduled":
         from scheduled_mlx import ScheduledEngine
         return ScheduledEngine(checkpoint=checkpoint)
+    if name == "scheduled-deep":
+        from scheduled_mlx import ScheduledDeepEngine
+        return ScheduledDeepEngine(checkpoint=checkpoint)
+    if name == "lookup":
+        from deep_fused_mlx import DeepFusedEngine
+        return DeepFusedEngine(checkpoint=checkpoint, grouped_modulation=False)
     if name == "deep":
         from deep_fused_mlx import DeepFusedEngine
         return DeepFusedEngine(checkpoint=checkpoint)
@@ -299,7 +305,7 @@ def configure_gated(engine, *, draft_cap=None, adaptive=False, device_sampler=Fa
     if swift_sampler and draft_cap != 1:
         raise ValueError("Swift sampling requires --draft-cap 1")
     if (free_tuning or swift_sampler or early_stop) and (adaptive or device_sampler):
-        raise ValueError("free commit tuning is incompatible with adaptive drafting and device sampling")
+        raise ValueError("these sampler options cannot be combined with adaptive drafting or device sampling")
     _validate_free_tuning(free_threshold, max_free)
 
     if draft_cap is not None:
@@ -362,7 +368,7 @@ def main(argv=None):
     source.add_argument("--stdin", action="store_true", help="Reuse the model for prompts on stdin")
     parser.add_argument("--max-new-tokens", type=int, default=64)
     parser.add_argument("--engine", choices=("baseline", "fast", "int4", "int8", "shared", "prefill", "hybrid",
-                                              "packed4", "packed8", "fused", "fused-adaln", "scheduled", "deep",
+                                              "packed4", "packed8", "fused", "fused-adaln", "scheduled", "scheduled-deep", "lookup", "deep",
                                               "fused8", "coreml", "ane-prefill", "ane-draft", "ane-prompt"),
                         default="baseline")
     parser.add_argument("--checkpoint", choices=tuple(CHECKPOINTS), default="base",
@@ -399,11 +405,11 @@ def main(argv=None):
     if args.swift_sampler and args.draft_cap != 1:
         parser.error("--swift-sampler requires --draft-cap 1")
     if args.free_threshold is not None or args.max_free is not None or args.early_stop or args.swift_sampler:
-        supported = ("fast", "packed4", "packed8", "fused", "fused-adaln", "scheduled", "deep", "fused8")
+        supported = ("fast", "packed4", "packed8", "fused", "fused-adaln", "scheduled", "scheduled-deep", "lookup", "deep", "fused8")
         if args.engine not in supported or args.mode != "gated_of":
             parser.error("these sampler options require gated_of with " + ", ".join(supported))
         if args.adaptive_draft or args.device_sampler:
-            parser.error("free commit tuning is incompatible with adaptive drafting and device sampling")
+            parser.error("these sampler options cannot be combined with adaptive drafting or device sampling")
         try:
             _validate_free_tuning(args.free_threshold, args.max_free)
         except ValueError as exc:

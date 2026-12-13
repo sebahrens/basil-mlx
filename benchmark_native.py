@@ -24,9 +24,14 @@ OPTIONS = {
     "grouped": ("grouped", .75, False),
     "lookup": ("lookup", .75, False),
     "deep": ("deep", .75, False),
+    "swift_lookup125": ("lookup", 1.25, True),
+    "stack": ("scheduled-deep", .75, False),
+    "stack125": ("scheduled-deep", 1.25, True),
 }
 TASKS = ("control", "125", "150", "fused8", "fused8_125")
 TRIALS = {
+    "selected": ("125", "swift_lookup125"),
+    "combined": ("stack", "stack125"),
     "policy": ("control", "stop", "125", "150"),
     "precision": ("control", "packed8", "fused8", "fused8_125"),
     "engines": ("control", "swift", "scheduled", "residual", "grouped", "lookup", "deep"),
@@ -39,16 +44,16 @@ def build(names):
         backend, threshold, stop = OPTIONS[name]
         key = "fused-adaln" if backend == "swift" else backend
         if key not in loaded:
-            if key in ("residual", "grouped", "lookup"):
+            if key in ("residual", "grouped"):
                 from deep_fused_mlx import DeepFusedEngine
                 loaded[key] = DeepFusedEngine(grouped_modulation=key == "grouped",
-                                               gelu_lookup=key == "lookup")
+                                               gelu_lookup=False)
             else:
                 loaded[key] = make_engine(key)
         engine = copy(loaded[key])
         engine.reset_cache()
         configure_gated(engine, draft_cap=1, free_threshold=threshold, max_free=16,
-                        swift_sampler=backend == "swift", early_stop=stop)
+                        swift_sampler=name in ("swift", "stack", "stack125", "swift_lookup125"), early_stop=stop)
         engines[name] = engine
     return engines
 
@@ -90,19 +95,20 @@ def validate(trial, rows):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("trial", choices=(*TRIALS, "tasks"))
+    parser.add_argument("trial", choices=(*TRIALS, "tasks", "combined-tasks"))
     parser.add_argument("--datasets", type=Path, default=Path("../datasets"))
     parser.add_argument("output", type=Path)
     parser.add_argument("--verify", action="store_true")
     args = parser.parse_args()
-    if args.trial == "tasks":
+    if args.trial in ("tasks", "combined-tasks"):
+        arms = TASKS if args.trial == "tasks" else TRIALS["combined"]
         from benchmark_speed_tasks import run_tasks, summarize as summarize_tasks
         if not args.verify:
-            engines = build(TASKS)
+            engines = build(arms)
             for engine in engines.values():
                 measure(engine, suite("tasks")[0], 0, 64)
             run_tasks(engines, args.datasets, args.output)
-        summarize_tasks([args.output], "control", TASKS)
+        summarize_tasks([args.output], arms[0], arms)
     else:
         validate(args.trial, list(map(json.loads, args.output.read_text().splitlines()))
                  if args.verify else run(args.trial, args.output))
