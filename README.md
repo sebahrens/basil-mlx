@@ -8,15 +8,20 @@ tags:
 - diffusion
 - inference
 ---
+
 # Basil-1B for Apple Silicon
 
-Run [Rhine AI Lab’s Basil-1B](https://github.com/Rhine-AI-Lab/basil) on a Mac with MLX. The fast engine combines compiled transformer blocks, GPU-resident latent state and a Metal kernel for vocabulary reduction. A PyTorch runner supports MPS and CPU.
+**[GitHub · Code and issues](https://github.com/sebahrens/basil-mlx)** · **[Hugging Face · Model card and files](https://huggingface.co/platon2001/basil-mlx)** · [Benchmarks](https://github.com/sebahrens/basil-mlx/blob/main/APPLE_BENCHMARKS.md)
 
-This independent port ships code and benchmark records. It fetches the original inference source and model weights separately. Find the same release on [GitHub](https://github.com/sebahrens/basil-mlx) and [Hugging Face](https://huggingface.co/platon2001/basil-mlx).
+Run [Rhine AI Lab’s Basil-1B](https://github.com/Rhine-AI-Lab/basil) locally on an Apple Silicon Mac. This independent port uses MLX and Metal for GPU inference. A PyTorch runner also supports MPS and CPU.
+
+**Start with `--engine fast`.** It reached **110.73 tokens/s** on an M3 Ultra across 30 warm requests. It combines compiled transformer blocks, GPU-resident latent state and a Metal kernel for vocabulary reduction.
+
+Both repositories contain the same code and benchmark records. Setup fetches the upstream Python source. The first run downloads the [base checkpoint](https://huggingface.co/Rhine-AI/basil-1b) separately, about 2 GB. You can use either repository as your checkout.
 
 ## Quickstart
 
-Use an Apple Silicon Mac, native arm64 Python 3.12 and Git. Allow roughly 2 GB for the first checkpoint download, plus space for the Python environment.
+You’ll need Git and native ARM64 Python 3.12. Run these commands in Terminal.
 
 ```bash
 git clone https://github.com/sebahrens/basil-mlx.git
@@ -29,37 +34,62 @@ export PYTHONPATH=.:src
 python basil_mlx.py --engine fast --seed 42 --max-new-tokens 128 'What is 2 + 2? Give only the final number.'
 ```
 
-The example returned `\boxed{4}` on an M3 Ultra. In a new shell, activate the environment and export PYTHONPATH again. The first request includes model loading and compilation.
+The example printed `\boxed{4}` followed by a token count and elapsed time on the test Mac. The first call also loads weights and compiles kernels. To clone from Hugging Face instead, use `git clone https://huggingface.co/platon2001/basil-mlx` for the first command.
+
+In a new Terminal session, return to the checkout and restore the environment.
+
+```bash
+cd basil-mlx
+source .venv/bin/activate
+export PYTHONPATH=.:src
+```
 
 ## Choose a runner
 
+| Goal | Command or option |
+| --- | --- |
+| Short interactive answers | `python basil_mlx.py --engine fast "Your question"` |
+| More room for reasoning | Add `--think --max-new-tokens 768` |
+| Compare eager MLX | Use `--engine baseline`, the default when omitted |
+| Try the [TSD checkpoint](https://huggingface.co/Rhine-AI/basil-1b-tsd) | Add `--checkpoint tsd --mode prefix_eb`. This downloads a second checkpoint. |
+| Run the 32-step PyTorch reference | `python basil_mac.py "Your question"` selects MPS when available and falls back to CPU. Add `--device cpu` to force CPU. |
+
+### Keep the model warm
+
+Use `--stdin` to load the model once and handle one independent prompt per line.
+
 ```bash
-# Keep the model warm. Each input line produces one JSON record.
-printf '%s\n' 'What is 4 times 7?' 'What is 19 minus 6?' | python basil_mlx.py --engine fast --stdin --seed 42
-
-# Allow extra tokens for native reasoning.
-python basil_mlx.py --engine fast --think --max-new-tokens 768 'How many minutes are in 2.5 days?'
-
-# Try the alternative checkpoint and decoder.
-python basil_mlx.py --engine fast --checkpoint tsd --mode prefix_eb 'What is 15 squared?'
-
-# Reference sampling with automatic MPS selection and CPU fallback.
-python basil_mac.py --max-new-tokens 32 'What is 2 + 2? Give only the final number.'
+printf '%s\n' 'What is 4 times 7?' 'What is 19 minus 6?' | python basil_mlx.py --engine fast --stdin --seed 42 --max-new-tokens 128
 ```
 
-Use `--engine fast` explicitly. Omitting it selects eager MLX. Other experimental paths include INT4, INT8, shared prefixes and parallel prefill. The reference runner accepts `--device cpu`. The supplied MLX dependency set targets Apple Silicon.
+Each nonempty line produces a JSON record with `text`, `tokens`, `finish_reason` and `request_s`. The first record also includes `load_s`. With `--think`, use `final_answer` for the extracted answer. A `length` finish means the output hit the token cap and may be incomplete.
 
-## Measurements
+## Speed and answer quality
 
-On an M3 Ultra, the fast engine generated **110.73 tokens/s** across 30 warm short requests, compared with 102.35 for eager MLX. Both produced identical answers on those requests. Both scored 12/30, with eight capped outputs. These timings depend on prompt length, decoder and hardware.
+Measured on an Apple M3 Ultra with Python 3.12.13, MLX 0.32.5 and PyTorch 2.10.0. The [paired speed comparison](https://github.com/sebahrens/basil-mlx/blob/main/benchmarks/fast_mlx.jsonl) used 15 short numeric-answer prompts, two seeds and a 128-token cap. Warm timings exclude model loading.
 
-The [reasoning sweep](SWEEP.md) scored 24/30 with thinking at 768 tokens, compared with 12/30 for direct answers at 128. Both the token cap and reasoning setting changed. Check generated code before running it.
+| MLX engine | Throughput | Median latency | Correct | Hit cap |
+| --- | ---: | ---: | ---: | ---: |
+| Eager | 102.35 tokens/s | 0.808 s | 12/30 | 8/30 |
+| Fast | 110.73 tokens/s | 0.751 s | 12/30 | 8/30 |
 
-- [Apple benchmark results and reproduction commands](APPLE_BENCHMARKS.md)
-- [Batched candidate generation](quality_batch.md)
-- [Quality evaluation setup](QUALITY.md)
-- [Raw measurements](https://github.com/sebahrens/basil-mlx/tree/main/benchmarks)
+Both engines produced identical answers on all 30 requests. In a separate [reasoning sweep](https://github.com/sebahrens/basil-mlx/blob/main/SWEEP.md) at the **same 768-token cap**, direct generation scored 16/30 in 0.84 seconds per request on average. Thinking scored 24/30 in 1.31 seconds. These small tests give a starting point for choosing settings. Check accuracy and latency on your own prompts before deploying.
+
+- [Reproduce the Apple benchmarks](https://github.com/sebahrens/basil-mlx/blob/main/APPLE_BENCHMARKS.md)
+- [Explore batched candidate generation](https://github.com/sebahrens/basil-mlx/blob/main/quality_batch.md)
+- [Run GSM8K, MATH-500, HumanEval and MBPP evaluations](https://github.com/sebahrens/basil-mlx/blob/main/QUALITY.md)
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Python cannot import `basil_infer` | Run `python setup_basil.py` from the checkout and export `PYTHONPATH=.:src` in the current shell. |
+| MLX cannot install | Run `python -c 'import platform; print(platform.machine(), platform.python_version())'` inside the virtual environment. Expect `arm64` and Python 3.12.x. |
+| Setup reports an unexpected `src` directory | Preserve local changes by moving that directory aside, then rerun setup. |
+| Thinking produces an empty answer | Increase `--max-new-tokens` from the default 64. Reasoning and the final answer share the budget. |
+
+For reproducible issues, [open a GitHub issue](https://github.com/sebahrens/basil-mlx/issues) with your Mac chip, macOS version, Python version, command and a non-sensitive example.
 
 ## Source and attribution
 
-Basil was developed by Rhine AI Lab at the University of Basel. The setup script checks out the inference sources from [commit e3a743a](https://github.com/Rhine-AI-Lab/basil/tree/e3a743a21e294576e3daacb8799cbf51a4f2185c), applies `apple.patch` locally and verifies the resulting Python files. It leaves a modified local source directory untouched. The [base](https://huggingface.co/Rhine-AI/basil-1b) and [TSD](https://huggingface.co/Rhine-AI/basil-1b-tsd) checkpoints are pinned in `basil_mlx.py`. Refer to the original projects for terms covering their source, models and datasets.
+Rhine AI Lab at the University of Basel developed Basil. [The setup script](https://github.com/sebahrens/basil-mlx/blob/main/setup_basil.py) fetches the inference source at [commit e3a743a](https://github.com/Rhine-AI-Lab/basil/tree/e3a743a21e294576e3daacb8799cbf51a4f2185c), applies the [Apple compatibility patch](https://github.com/sebahrens/basil-mlx/blob/main/apple.patch) locally and verifies the resulting Python files. The [MLX runner](https://github.com/sebahrens/basil-mlx/blob/main/basil_mlx.py) pins both checkpoint revisions. Refer to the upstream projects for terms covering their source, models and datasets.
