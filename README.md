@@ -11,15 +11,11 @@ tags:
 
 # Basil-1B for Apple Silicon
 
-**[GitHub · Code and issues](https://github.com/sebahrens/basil-mlx)** · **[Hugging Face · Model card and files](https://huggingface.co/platon2001/basil-mlx)** · [Benchmarks](https://github.com/sebahrens/basil-mlx/blob/main/APPLE_BENCHMARKS.md)
+**[GitHub · Code and issues](https://github.com/sebahrens/basil-mlx)** · **[Hugging Face · Model card and files](https://huggingface.co/platon2001/basil-mlx)** · [Latest benchmarks](https://github.com/sebahrens/basil-mlx/blob/main/NATIVE_SPEED.md)
 
 Run [Rhine AI Lab’s Basil-1B](https://github.com/Rhine-AI-Lab/basil) locally on an Apple Silicon Mac. This independent port uses MLX and Metal for GPU inference. A PyTorch runner also supports MPS and CPU.
 
-**Start with `--engine fast`.** It reached **110.73 tokens/s** on an M3 Ultra across 30 warm requests. It combines compiled transformer blocks, GPU-resident latent state and a Metal kernel for vocabulary reduction.
-
-**For a faster experiment**, try `--engine fused-adaln --draft-cap 1 --free-threshold 0.75 --max-free 16`. On the M3 Ultra it reached **166.05 tokens/s** on short questions and **163.46 tokens/s** on 48 separate math and code tasks. The latter scored 11/48, tying standard fast but solving different problems. The [paired speed and quality report](APPLE_SPEED.md) also covers packed weights, continuous batching and the Core ML Neural Engine prototypes.
-
-The [Swift and Metal experiments](NATIVE_SPEED.md) compare native sampling, cache scheduling, additional BF16 kernels and fused 8-bit inference. At the same 0.75 setting, `--engine fused8` reached 197.78 tokens/s on short questions and 189.24 on math and code. Changing precision changed some answers.
+**Start with `--engine fast`** for a simple GPU setup. On an 80-core M3 Ultra, the experimental Swift sampler with BF16 Metal kernels reached **201.55 tokens/s** on short questions and **193.09 tokens/s** on math and code. Fused INT8 at the more conservative 0.75 threshold scored highest on both small test sets. [Compare speed and answer quality](#speed-and-answer-quality) before choosing a configuration.
 
 Setup fetches the upstream Python source. The first run downloads the [base checkpoint](https://huggingface.co/Rhine-AI/basil-1b) separately, about 2 GB. You can use either repository as your checkout.
 
@@ -58,6 +54,23 @@ export PYTHONPATH=.:src
 | Try the [TSD checkpoint](https://huggingface.co/Rhine-AI/basil-1b-tsd) | Add `--checkpoint tsd --mode prefix_eb`. This downloads a second checkpoint. |
 | Run the 32-step PyTorch reference | `python basil_mac.py "Your question"` selects MPS when available and falls back to CPU. Add `--device cpu` to force CPU. |
 
+### Try the latest runners
+
+The Swift sampler handles token selection and verification. The model still runs on the GPU through MLX. Install Xcode Command Line Tools for `swiftc`. The first Swift run compiles a local library. The INT8 runner uses packed transformer weights with BF16 activations and cache.
+
+```bash
+# BF16 with Swift sampling and fused residual and GELU kernels
+python basil_mlx.py --engine lookup --swift-sampler --draft-cap 1 \
+  --free-threshold 1.25 --max-free 16 --early-stop --seed 42 \
+  --max-new-tokens 128 'What is 17 times 23?'
+
+# Fused INT8 with the more conservative threshold
+python basil_mlx.py --engine fused8 --draft-cap 1 --free-threshold 0.75 \
+  --max-free 16 --seed 42 --max-new-tokens 128 'What is 17 times 23?'
+```
+
+Basil predicts 32 positions together. A higher entropy threshold lets it commit more tokens before checking the next draft. This can save passes and lock in mistakes. The faster settings remain opt-in.
+
 ### Try the Mac optimizations
 
 Run `python setup_basil.py` again if upgrading from the first release. These options keep the original defaults intact.
@@ -73,7 +86,7 @@ python basil_mlx.py --engine fast --adaptive-draft 'What is 15 percent of 240?'
 python basil_mlx.py --engine fast --device-sampler 'What is 17 times 23?'
 ```
 
-Each line of `prompts.txt` should contain one complete prompt. Use either new sampler option with `--engine fast` or `--engine hybrid` and the default Gated-OF decoder. Choose at most one of `--draft-cap`, `--adaptive-draft` and `--device-sampler`. See the [speed and quality comparisons](MAC_TUNING.md) for tradeoffs.
+Each line of `prompts.txt` should contain one complete prompt. Use either `--adaptive-draft` or `--device-sampler` with `--engine fast` or `--engine hybrid` and the default Gated-OF decoder. Choose at most one of `--draft-cap`, `--adaptive-draft` and `--device-sampler`. See the [speed and quality comparisons](MAC_TUNING.md) for tradeoffs.
 
 ### Keep the model warm
 
@@ -87,7 +100,23 @@ Each nonempty line produces a JSON record with `text`, `tokens`, `finish_reason`
 
 ## Speed and answer quality
 
-Measured on an Apple M3 Ultra with Python 3.12.13, MLX 0.32.5 and PyTorch 2.10.0. The [paired speed comparison](https://github.com/sebahrens/basil-mlx/blob/main/benchmarks/fast_mlx.jsonl) used 15 short numeric-answer prompts, two seeds and a 128-token cap. Warm timings exclude model loading.
+We measured warm, single-request throughput on an Apple M3 Ultra with an 80-core GPU, Python 3.12.13, MLX 0.32.5 and PyTorch 2.10.0. Each suite had 48 requests with a 128-token cap. Short questions used 24 prompts at two seeds. Math and code used 12 development questions each from GSM8K, MATH-500, HumanEval and MBPP. Capped answers count as misses.
+
+| Runner and entropy threshold | Short tokens/s | Correct / 48 | Math and code tokens/s | Correct / 48 |
+| --- | ---: | ---: | ---: | ---: |
+| BF16 fused AdaLN, 0.75 | 170.50 | 20 | 160.75 | 11 |
+| BF16 fused AdaLN, 1.25 | 197.90 | 18 | 187.50 | 11 |
+| BF16 Swift + GELU lookup, 1.25 | 201.55 | 18 | 193.09 | 11 |
+| Fused INT8, 0.75 | 197.78 | 22 | 189.24 | 12 |
+| Fused INT8, 1.25 | 225.62 | 16 | 217.27 | 9 |
+
+These rows come from separate trials. In the paired short-question comparison at 1.25, Swift with the lookup kernel improved throughput from 195.72 to 201.55 tokens/s and preserved all 48 answers. Most of the gain over the 0.75 BF16 runner came from relaxing the threshold. The fastest INT8 setting lost six short answers and three math and code answers compared with INT8 at 0.75.
+
+See the [native benchmark report](https://github.com/sebahrens/basil-mlx/blob/main/NATIVE_SPEED.md) for individual kernel timings, raw records and reproduction commands. The [earlier Apple experiments](https://github.com/sebahrens/basil-mlx/blob/main/APPLE_SPEED.md) cover continuous batching and the Core ML Neural Engine prototypes.
+
+### Earlier eager and fast comparison
+
+The [paired speed comparison](https://github.com/sebahrens/basil-mlx/blob/main/benchmarks/fast_mlx.jsonl) used 15 short numeric-answer prompts, two seeds and a 128-token cap. Warm timings exclude model loading.
 
 | MLX engine | Throughput | Median latency | Correct | Hit cap |
 | --- | ---: | ---: | ---: | ---: |
