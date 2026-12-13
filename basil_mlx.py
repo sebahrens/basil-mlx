@@ -233,6 +233,15 @@ class MLXEngine:
 
 def make_engine(name, *, checkpoint="base"):
     """Load only the optional implementation requested on the command line."""
+    if name == "scheduled":
+        from scheduled_mlx import ScheduledEngine
+        return ScheduledEngine(checkpoint=checkpoint)
+    if name == "deep":
+        from deep_fused_mlx import DeepFusedEngine
+        return DeepFusedEngine(checkpoint=checkpoint)
+    if name == "fused8":
+        from fused_int8_mlx import FusedInt8Engine
+        return FusedInt8Engine(checkpoint=checkpoint)
     if name in ("packed4", "packed8"):
         from packed_mlx import PackedEngine
         return PackedEngine(int(name[-1]), checkpoint=checkpoint)
@@ -282,12 +291,14 @@ def _validate_free_tuning(free_threshold, max_free):
 
 
 def configure_gated(engine, *, draft_cap=None, adaptive=False, device_sampler=False,
-                    free_threshold=None, max_free=None):
+                    free_threshold=None, max_free=None, swift_sampler=False, early_stop=False):
     """Configure one fresh engine. Adaptive state is created anew for each request."""
     if sum((draft_cap is not None, adaptive, device_sampler)) > 1:
         raise ValueError("select one draft or sampler option")
     free_tuning = free_threshold is not None or max_free is not None
-    if free_tuning and (adaptive or device_sampler):
+    if swift_sampler and draft_cap != 1:
+        raise ValueError("Swift sampling requires --draft-cap 1")
+    if (free_tuning or swift_sampler or early_stop) and (adaptive or device_sampler):
         raise ValueError("free commit tuning is incompatible with adaptive drafting and device sampling")
     _validate_free_tuning(free_threshold, max_free)
 
@@ -303,14 +314,20 @@ def configure_gated(engine, *, draft_cap=None, adaptive=False, device_sampler=Fa
     elif device_sampler:
         from device_sampler import generate_device
         engine.gated_decoder = generate_device
-    elif free_tuning:
+    elif free_tuning or early_stop or swift_sampler:
         from basil_infer import samplers
         tuning = {}
         if free_threshold is not None:
             tuning.update(tau_free=free_threshold, gamma_free=free_threshold)
         if max_free is not None:
             tuning["max_free"] = max_free
-        engine.gated_decoder = partial(samplers.generate_gated_orderfree, **tuning)
+        decoder = samplers.generate_gated_orderfree
+        if swift_sampler:
+            from swift_mlx import generate_swift
+            decoder = generate_swift
+        if early_stop:
+            tuning["early_stop"] = True
+        engine.gated_decoder = partial(decoder, **tuning)
 
 
 def decode(engine, prompt, *, mode, think, max_new_tokens):
@@ -345,7 +362,8 @@ def main(argv=None):
     source.add_argument("--stdin", action="store_true", help="Reuse the model for prompts on stdin")
     parser.add_argument("--max-new-tokens", type=int, default=64)
     parser.add_argument("--engine", choices=("baseline", "fast", "int4", "int8", "shared", "prefill", "hybrid",
-                                              "packed4", "packed8", "fused", "fused-adaln", "coreml", "ane-prefill", "ane-draft", "ane-prompt"),
+                                              "packed4", "packed8", "fused", "fused-adaln", "scheduled", "deep",
+                                              "fused8", "coreml", "ane-prefill", "ane-draft", "ane-prompt"),
                         default="baseline")
     parser.add_argument("--checkpoint", choices=tuple(CHECKPOINTS), default="base",
                         help="Pinned checkpoint to load (default: base)")
@@ -356,10 +374,14 @@ def main(argv=None):
                         help="Adjust draft width within each gated request (fast or hybrid)")
     tuning.add_argument("--device-sampler", action="store_true",
                         help="Use GPU verification decisions (fast or hybrid, gated_of)")
+    parser.add_argument("--swift-sampler", action="store_true",
+                        help="Use the Swift gated decoder with --draft-cap 1")
+    parser.add_argument("--early-stop", action="store_true",
+                        help="Finish once all positions through a stop token are frozen")
     parser.add_argument("--free-threshold", type=float, metavar="FLOAT",
-                        help="Set both free commit entropy thresholds from 0 to 2 (fast, packed4, packed8 or a fused engine, gated_of)")
+                        help="Set both free commit entropy thresholds from 0 to 2 (gated_of)")
     parser.add_argument("--max-free", type=int, metavar="INT",
-                        help="Limit free commits per iteration from 1 to 32 (fast, packed4, packed8 or a fused engine, gated_of)")
+                        help="Limit free commits per iteration from 1 to 32 (gated_of)")
     parser.add_argument("--think", action="store_true",
                         help="Generate a native reasoning block before the final answer")
     parser.add_argument("--seed", type=int, help="Reset the MLX and Torch seeds for each prompt")
@@ -374,9 +396,12 @@ def main(argv=None):
         args.engine not in ("fast", "hybrid") or args.mode != "gated_of"
     ):
         parser.error("adaptive drafting and device sampling require fast or hybrid with gated_of")
-    if args.free_threshold is not None or args.max_free is not None:
-        if args.engine not in ("fast", "packed4", "packed8", "fused", "fused-adaln") or args.mode != "gated_of":
-            parser.error("--free-threshold and --max-free require fast, packed4, packed8 or a fused engine with gated_of")
+    if args.swift_sampler and args.draft_cap != 1:
+        parser.error("--swift-sampler requires --draft-cap 1")
+    if args.free_threshold is not None or args.max_free is not None or args.early_stop or args.swift_sampler:
+        supported = ("fast", "packed4", "packed8", "fused", "fused-adaln", "scheduled", "deep", "fused8")
+        if args.engine not in supported or args.mode != "gated_of":
+            parser.error("these sampler options require gated_of with " + ", ".join(supported))
         if args.adaptive_draft or args.device_sampler:
             parser.error("free commit tuning is incompatible with adaptive drafting and device sampling")
         try:
@@ -395,7 +420,7 @@ def main(argv=None):
             engine = make_engine(args.engine, checkpoint=args.checkpoint)
             configure_gated(engine, draft_cap=args.draft_cap, adaptive=args.adaptive_draft,
                             device_sampler=args.device_sampler, free_threshold=args.free_threshold,
-                            max_free=args.max_free)
+                            max_free=args.max_free, swift_sampler=args.swift_sampler, early_stop=args.early_stop)
             load_s = perf_counter() - started
         if args.seed is not None:
             mx.random.seed(args.seed)

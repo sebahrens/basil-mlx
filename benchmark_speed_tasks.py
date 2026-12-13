@@ -37,10 +37,12 @@ def request(engine, prompt, seed):
                 answer=answer)
 
 
-def summarize(paths):
+def summarize(paths, control_name="fast", expected_arms=None):
     rows = [json.loads(line) for path in paths for line in path.read_text().splitlines()]
     arms = sorted({r["variant"] for r in rows})
-    controls = {(r["suite"], r["case_id"]): r for r in rows if r["variant"] == "fast"}
+    if expected_arms is not None and set(arms) != set(expected_arms):
+        raise ValueError("missing or unexpected task arm")
+    controls = {(r["suite"], r["case_id"]): r for r in rows if r["variant"] == control_name}
     expected = {(arm, suite, case_id) for arm in arms for suite, case_id in controls}
     if (len(arms) < 2 or any(sum(s == suite for s, _ in controls) != 12 for suite in SUITES)
             or len(controls) != 48 or len(rows) != len(expected)
@@ -80,13 +82,19 @@ def main():
         variants[name] = make_engine(backend)
         configure_gated(variants[name], draft_cap=cap, free_threshold=gate, max_free=limit)
         measure(variants[name], EXPANDED_CASES[0], 0, 64)
-    with args.output.open("x") as out:
+    run_tasks(variants, args.datasets, args.output)
+
+
+def run_tasks(variants, datasets, output):
+    arms = tuple(variants)
+    with output.open("x") as out:
         for suite in SUITES:
             scorer = importlib.import_module("quality_" + suite)
-            for i, case in enumerate(selected_cases(suite, args.datasets)):
+            for i, case in enumerate(selected_cases(suite, datasets)):
                 prompt = scorer.prompt(case)
+                start = i % len(arms)
                 paired = {name: request(variants[name], prompt, 42)
-                          for name in (arms if i % 2 == 0 else arms[::-1])}
+                          for name in arms[start:] + arms[:start]}
                 assert len({r["prompt_sha256"] for r in paired.values()}) == 1
                 for name, r in paired.items():
                     status = scorer.grade(case, r["answer"])["status"] if r["finish_reason"] == "stop" else "capped"
