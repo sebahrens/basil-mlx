@@ -1,0 +1,2 @@
+-r requirements-apple.txt
+pyarrow==23.0.1

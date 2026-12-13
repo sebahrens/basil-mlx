@@ -1,0 +1,8 @@
+{"variant": "base", "batch": 1, "rows": 32, "vocab": 65536, "trials": 12, "median_ms": 1.0070414864458144, "peak_extra_bytes": 33554944}
+{"variant": "metal", "batch": 1, "rows": 32, "vocab": 65536, "trials": 12, "median_ms": 0.8824790129438043, "peak_extra_bytes": 79124}
+{"variant": "base", "batch": 4, "rows": 128, "vocab": 65536, "trials": 12, "median_ms": 0.7539379876106977, "peak_extra_bytes": 134219776}
+{"variant": "metal", "batch": 4, "rows": 128, "vocab": 65536, "trials": 12, "median_ms": 0.40943751810118556, "peak_extra_bytes": 314388}
+{"variant": "base", "batch": 8, "rows": 256, "vocab": 65536, "trials": 12, "median_ms": 1.3630205066874623, "peak_extra_bytes": 268439552}
+{"variant": "metal", "batch": 8, "rows": 256, "vocab": 65536, "trials": 12, "median_ms": 0.4556250059977174, "peak_extra_bytes": 628756}
+{"variant": "base", "batch": 12, "rows": 384, "vocab": 65536, "trials": 12, "median_ms": 1.9889584509655833, "peak_extra_bytes": 402662400}
+{"variant": "metal", "batch": 12, "rows": 384, "vocab": 65536, "trials": 12, "median_ms": 0.4992494941689074, "peak_extra_bytes": 964116}

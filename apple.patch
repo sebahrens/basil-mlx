@@ -1,0 +1,214 @@
+diff --git src/basil_infer/__init__.py src/basil_infer/__init__.py
+index 02dd391..23abd0a 100644
+--- src/basil_infer/__init__.py
++++ src/basil_infer/__init__.py
+@@ -3,3 +3,2 @@
+-from .batched_engine import BatchedStats, ContinuousBatchedBasilEngine
+-from .dag_engine import DAG_PRESETS, TreeSigmaFastBlockEngine, TreeStats, generate_dag_tree
+-from .fast_engine import SigmaFastBlockEngine
++from importlib.util import find_spec
++
+@@ -22,3 +20,0 @@ __all__ = [
+-    "BatchedStats",
+-    "ContinuousBatchedBasilEngine",
+-    "DAG_PRESETS",
+@@ -28,3 +23,0 @@ __all__ = [
+-    "SigmaFastBlockEngine",
+-    "TreeSigmaFastBlockEngine",
+-    "TreeStats",
+@@ -34 +26,0 @@ __all__ = [
+-    "generate_dag_tree",
+@@ -41,0 +34,15 @@ __all__ = [
++
++if find_spec("triton") is not None:
++    from .batched_engine import BatchedStats, ContinuousBatchedBasilEngine
++    from .dag_engine import DAG_PRESETS, TreeSigmaFastBlockEngine, TreeStats, generate_dag_tree
++    from .fast_engine import SigmaFastBlockEngine
++
++    __all__ += [
++        "BatchedStats",
++        "ContinuousBatchedBasilEngine",
++        "DAG_PRESETS",
++        "SigmaFastBlockEngine",
++        "TreeSigmaFastBlockEngine",
++        "TreeStats",
++        "generate_dag_tree",
++    ]
+diff --git src/basil_infer/fast_engine.py src/basil_infer/fast_engine.py
+index 6556e1b..a7446e3 100644
+--- src/basil_infer/fast_engine.py
++++ src/basil_infer/fast_engine.py
+@@ -18,6 +18 @@ import triton.language as tl
+-from .model import BasilInference
+-
+-
+-def fresh_noise(inf: BasilInference, shape: tuple[int, ...]) -> torch.Tensor:
+-    """Uniform random token draws for an uninitialized 32-token diffusion block."""
+-    return torch.randint(0, inf.vocab_size, shape, device=inf.device)
++from .model import BasilInference, fresh_noise
+diff --git src/basil_infer/model.py src/basil_infer/model.py
+index 51d3ca4..9a1ba05 100644
+--- src/basil_infer/model.py
++++ src/basil_infer/model.py
+@@ -4,0 +5 @@ import json
++from contextlib import nullcontext
+@@ -172,0 +174,5 @@ class BasilInference:
++    def _autocast(self):
++        if self.device.type == "cuda":
++            return torch.autocast("cuda", dtype=torch.bfloat16)
++        return nullcontext()
++
+@@ -174 +180 @@ class BasilInference:
+-        with torch.autocast("cuda", dtype=torch.bfloat16):
++        with self._autocast():
+@@ -200 +206 @@ class BasilInference:
+-        with torch.autocast("cuda", dtype=torch.bfloat16):
++        with self._autocast():
+@@ -241 +247 @@ class BasilInference:
+-        with torch.autocast("cuda", dtype=torch.bfloat16):
++        with self._autocast():
+@@ -257,0 +264,5 @@ class BasilInference:
++def fresh_noise(inf: BasilInference, shape: tuple[int, ...]) -> torch.Tensor:
++    """Uniform random token draws for an uninitialized diffusion block."""
++    return torch.randint(0, inf.vocab_size, shape, device=inf.device)
++
++
+@@ -289 +300,2 @@ def load_basil_checkpoint(
+-    model = BasilModel(cfg)
++    with torch.device("meta"):
++        model = BasilModel(cfg)
+@@ -291 +303 @@ def load_basil_checkpoint(
+-    missing, unexpected = model.load_state_dict(weights, strict=True)
++    missing, unexpected = model.load_state_dict(weights, strict=True, assign=True)
+@@ -294 +306,2 @@ def load_basil_checkpoint(
+-    model.to(device=device, dtype=torch.bfloat16)
++    dtype = torch.bfloat16 if torch.device(device).type == "cuda" else torch.float32
++    model.to(device=device, dtype=dtype)
+diff --git src/basil_infer/samplers.py src/basil_infer/samplers.py
+index 3b498be..63ba8ec 100644
+--- src/basil_infer/samplers.py
++++ src/basil_infer/samplers.py
+@@ -4,0 +5 @@ import time
++from collections.abc import Callable
+@@ -5,0 +7 @@ from dataclasses import dataclass
++from typing import TYPE_CHECKING
+@@ -10,2 +12,4 @@ import torch.nn.functional as F
+-from .fast_engine import SigmaFastBlockEngine, fresh_noise
+-from .model import BasilInference, X0KVCache
++from .model import BasilInference, X0KVCache, fresh_noise
++
++if TYPE_CHECKING:
++    from .fast_engine import SigmaFastBlockEngine
+@@ -24,0 +29 @@ class HybridStats:
++    finish_reason: str | None = None
+@@ -38,0 +44,8 @@ class HybridStats:
++@dataclass(frozen=True)
++class BlockDecision:
++    """Continue at a committed boundary, optionally fixing a prefix of the next block."""
++
++    continue_generation: bool = True
++    next_prefix: tuple[int, ...] = ()
++
++
+@@ -69,0 +83 @@ def generate_stepwise(engine: SigmaFastBlockEngine, prompt: list[int], *, max_ne
++    stats.finish_reason = "length" if budget == max_new_tokens else "context_length"
+@@ -115,0 +130 @@ def generate_stepwise(engine: SigmaFastBlockEngine, prompt: list[int], *, max_ne
++            stats.finish_reason = "stop"
+@@ -123,0 +139,13 @@ def generate_stepwise(engine: SigmaFastBlockEngine, prompt: list[int], *, max_ne
++def _latent_buffer(engine):
++    if getattr(engine, "native_latent", False):
++        return None
++    dtype = getattr(engine, "latent_dtype", torch.bfloat16)
++    return torch.empty((1, engine.B_sz, engine.hidden_size), dtype=dtype, device=engine.device)
++
++
++def _select_latent(buffer, rows, index):
++    selected = rows[index:index + 1]
++    # CUDA graph replay reuses the output storage. Native MLX arrays are immutable.
++    return selected if buffer is None else buffer.copy_(selected)
++
++
+@@ -145,0 +174 @@ def generate_eb_ssd(
++    stats.finish_reason = "length" if budget == max_new_tokens else "context_length"
+@@ -166 +195 @@ def generate_eb_ssd(
+-    lat_cur_buf = torch.empty((1, B_sz, engine.hidden_size), dtype=torch.bfloat16, device=device)
++    lat_cur_buf = _latent_buffer(engine)
+@@ -188 +217 @@ def generate_eb_ssd(
+-        lat_cur_buf.copy_(lat0[0:1])
++        latent = _select_latent(lat_cur_buf, lat0, 0)
+@@ -276 +305 @@ def generate_eb_ssd(
+-                nodes_xt_buf[:n_nodes], b, nodes_alpha_buf[:n_nodes], lat_cur_buf
++                nodes_xt_buf[:n_nodes], b, nodes_alpha_buf[:n_nodes], latent
+@@ -326 +355 @@ def generate_eb_ssd(
+-            lat_cur_buf.copy_(lat_out[next_node_idx : next_node_idx + 1])
++            latent = _select_latent(lat_cur_buf, lat_out, next_node_idx)
+@@ -333,0 +363 @@ def generate_eb_ssd(
++            stats.finish_reason = "stop"
+@@ -341,0 +372,6 @@ def generate_eb_ssd(
++def _has_frozen_stop_prefix(tokens, valid, frozen, stop_id):
++    # An EOS is final once every valid position before it has been committed.
++    open_prefix = torch.cumsum(valid & ~frozen, dim=0, dtype=torch.int32)
++    return bool((valid & frozen & (tokens == stop_id) & (open_prefix == 0)).any())
++
++
+@@ -355,0 +392,2 @@ def generate_gated_orderfree(
++    early_stop: bool = False,
++    on_block: Callable[[tuple[int, ...]], BlockDecision] | None = None,
+@@ -357 +395,7 @@ def generate_gated_orderfree(
+-    """Confidence/Entropy-Gated Order-Free Self-Speculative Decoding (1 pass/iter, 0 leakage)."""
++    """Decode with gated order-free drafts and optionally stop at a committed EOS prefix.
++
++    The callback receives all committed generated IDs before a subsequent block.
++    Continuation keeps the same cache, buffers and RNG stream. EOS and the hard
++    cap take precedence, so neither calls the callback. A fixed prefix counts
++    toward the cap and leaves at least one position for sampling in its block.
++    """
+@@ -364,0 +409 @@ def generate_gated_orderfree(
++    stats.finish_reason = "length" if budget == max_new_tokens else "context_length"
+@@ -385 +430 @@ def generate_gated_orderfree(
+-    lat_cur_buf = torch.empty((1, B_sz, engine.hidden_size), dtype=torch.bfloat16, device=device)
++    lat_cur_buf = _latent_buffer(engine)
+@@ -386,0 +432 @@ def generate_gated_orderfree(
++    next_prefix: tuple[int, ...] = ()
+@@ -391,0 +438,2 @@ def generate_gated_orderfree(
++        if next_prefix:
++            x0[0, lo:lo + len(next_prefix)] = torch.tensor(next_prefix, dtype=torch.long, device=device)
+@@ -393 +441 @@ def generate_gated_orderfree(
+-        valid = (cols >= p_len) & (cols < end_pos)
++        valid = (cols >= max(p_len, lo + len(next_prefix))) & (cols < end_pos)
+@@ -407 +455 @@ def generate_gated_orderfree(
+-        lat_cur_buf.copy_(lat0[0:1])
++        latent = _select_latent(lat_cur_buf, lat0, 0)
+@@ -443 +491,3 @@ def generate_gated_orderfree(
+-            if n_open <= 0:
++            if n_open <= 0 or (
++                early_stop and _has_frozen_stop_prefix(xt[0], valid, frozen, inf.stop_id)
++            ):
+@@ -475 +525 @@ def generate_gated_orderfree(
+-                nodes_xt_buf[:n_nodes], b, nodes_alpha_buf[:n_nodes], lat_cur_buf
++                nodes_xt_buf[:n_nodes], b, nodes_alpha_buf[:n_nodes], latent
+@@ -523,0 +574,3 @@ def generate_gated_orderfree(
++            if early_stop and n_open > 0 and _has_frozen_stop_prefix(xt[0], valid, frozen, inf.stop_id):
++                break
++
+@@ -532 +585 @@ def generate_gated_orderfree(
+-            lat_cur_buf.copy_(lat_out[next_node_idx : next_node_idx + 1])
++            latent = _select_latent(lat_cur_buf, lat_out, next_node_idx)
+@@ -539,0 +593 @@ def generate_gated_orderfree(
++            stats.finish_reason = "stop"
+@@ -541,0 +596,8 @@ def generate_gated_orderfree(
++        if on_block is not None and b < last_block:
++            decision = on_block(tuple(generated))
++            if not decision.continue_generation:
++                stats.finish_reason = "cancelled"
++                break
++            next_prefix = decision.next_prefix
++            if len(next_prefix) >= min(B_sz, end_pos - hi) or inf.stop_id in next_prefix:
++                raise ValueError("fixed prefix must leave room for sampling and cannot contain EOS")
+@@ -641,0 +704 @@ def generate_ancestral(
++    stats.finish_reason = "length" if budget == max_new_tokens else "context_length"
+@@ -654 +717 @@ def generate_ancestral(
+-    use_f64 = inf.args.sampling_use_float64
++    use_f64 = inf.args.sampling_use_float64 and device.type != "mps"
+@@ -694,0 +758 @@ def generate_ancestral(
++            stats.finish_reason = "stop"

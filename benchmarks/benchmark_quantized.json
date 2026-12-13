@@ -1,0 +1,26 @@
+{
+  "bf16": {
+    "load_seconds": 0.29973874997813255,
+    "pack_seconds": 0,
+    "loaded_bytes": 2000618112,
+    "load_peak_bytes": 2000618112,
+    "request_peak_bytes": 2790632172,
+    "answer": "To multiply 17 by 23, we can use the distributive property:\n\n17 \u00d7 23 = 17 \u00d7 (20 + 3)\n= 17 \u00d7 20 + 17 \u00d7 3\n= 340 + 51\n= 391\n\nSo, 17 times 23 is 391.\n\n\\boxed{391}"
+  },
+  "int8": {
+    "load_seconds": 0.26753608393482864,
+    "pack_seconds": 0.05172191699966788,
+    "loaded_bytes": 1340015264,
+    "load_peak_bytes": 2022900384,
+    "request_peak_bytes": 2325129992,
+    "answer": "To multiply 17 by 23, we can use the distributive property:\n\n17 \u00d7 23 = 17 \u00d7 (20 + 3)\n= 17 \u00d7 20 + 17 \u00d7 3\n= 340 + 51\n= 391\n\nSo, 17 times 23 is 391.\n\n\\boxed{391}"
+  },
+  "int4": {
+    "load_seconds": 0.2568061250494793,
+    "pack_seconds": 0.041484583052806556,
+    "loaded_bytes": 987693728,
+    "load_peak_bytes": 2012152480,
+    "request_peak_bytes": 1952688904,
+    "answer": "To find 17 times 23, we multiply the numbers together:\n\n17 \u00d7 23 = 391\n\nSo, 17 times 23 is 391.\n\n\\boxed{391}"
+  }
+}

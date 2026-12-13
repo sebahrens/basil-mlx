@@ -1,0 +1,102 @@
+{
+  "partition": {
+    "salt": "basil-quality-v1",
+    "development_numerator": 4,
+    "development_denominator": 5
+  },
+  "suites": {
+    "gsm8k": {
+      "repository": "openai/gsm8k",
+      "revision": "740312add88f781978c0658806c59bc2815b9866",
+      "variant": "main",
+      "split": "test",
+      "artifact": "main/test-00000-of-00001.parquet",
+      "filename": "gsm8k.parquet",
+      "sha256": "ee7b8da9e381df27b9e3f7758a159ab2bdaa4dbaa910546cbbc47e0cb44e4f59",
+      "count": 1319,
+      "id_field": "question",
+      "license": "MIT",
+      "license_url": "https://huggingface.co/datasets/openai/gsm8k/blob/740312add88f781978c0658806c59bc2815b9866/README.md",
+      "partitions": {
+        "development": {
+          "count": 1055,
+          "sha256": "ab066af0892a74fdd08bc5f485f8e228e1eaaa1350dc13793ed834f6ef60f11b"
+        },
+        "confirmation": {
+          "count": 264,
+          "sha256": "7e1aa3513de57431a3b020e0277cf9133544b33e4e29c9b4261c2819a877e6dd"
+        }
+      }
+    },
+    "math500": {
+      "repository": "HuggingFaceH4/MATH-500",
+      "revision": "6e4ed1a2a79af7d8630a6b768ec859cb5af4d3be",
+      "variant": "default",
+      "split": "test",
+      "artifact": "test.jsonl",
+      "filename": "math500.jsonl",
+      "sha256": "35dc41080a3680858b27fa7e0533d2d547825316fc5dafe5d316f4ccc5a06132",
+      "count": 500,
+      "id_field": "unique_id",
+      "license": "MIT (upstream MATH dataset)",
+      "license_url": "https://github.com/hendrycks/math/blob/main/LICENSE",
+      "license_note": "The pinned Hugging Face dataset card identifies OpenAI's PRM800K test subset and declares no separate license.",
+      "partitions": {
+        "development": {
+          "count": 400,
+          "sha256": "ebcba2da2337c69a56968bb7bc2c2e08d058b0f01490989ea6dedcaa371bf77d"
+        },
+        "confirmation": {
+          "count": 100,
+          "sha256": "3075106fd7beb88bd1fbdba3e81623f6161ac331f79ab42cf22036bde85b714e"
+        }
+      }
+    },
+    "humaneval": {
+      "repository": "openai/openai_humaneval",
+      "revision": "7dce6050a7d6d172f3cc5c32aa97f52fa1a2e544",
+      "variant": "openai_humaneval",
+      "split": "test",
+      "artifact": "openai_humaneval/test-00000-of-00001.parquet",
+      "filename": "humaneval.parquet",
+      "sha256": "2f2871a15fbc95b6c683043359f4ed8e144c5a1c4f24f25f66bc51f598dfcfb6",
+      "count": 164,
+      "id_field": "task_id",
+      "license": "MIT",
+      "license_url": "https://huggingface.co/datasets/openai/openai_humaneval/blob/7dce6050a7d6d172f3cc5c32aa97f52fa1a2e544/README.md",
+      "partitions": {
+        "development": {
+          "count": 131,
+          "sha256": "2357768aab975b20d61e0e1b78d3997fcc1747bd893fcc466acfa91629748241"
+        },
+        "confirmation": {
+          "count": 33,
+          "sha256": "030df9c252b0d20c4dfcef02fc4c9bc8de8e4bf47153a06ed19742016f37ba74"
+        }
+      }
+    },
+    "mbpp": {
+      "repository": "google-research-datasets/mbpp",
+      "revision": "4bb6404fdc6cacfda99d4ac4205087b89d32030c",
+      "variant": "sanitized",
+      "split": "test",
+      "artifact": "sanitized/test-00000-of-00001.parquet",
+      "filename": "mbpp.parquet",
+      "sha256": "e9e9efa2c0d59ef5e55537a9d126b8f875d5ac010a8d75628d76824884e15850",
+      "count": 257,
+      "id_field": "task_id",
+      "license": "CC-BY-4.0",
+      "license_url": "https://huggingface.co/datasets/google-research-datasets/mbpp/blob/4bb6404fdc6cacfda99d4ac4205087b89d32030c/README.md",
+      "partitions": {
+        "development": {
+          "count": 205,
+          "sha256": "512d2d42152c4c8f3904d5be65e2720159984f82621ebd5528a7ba7375f8583e"
+        },
+        "confirmation": {
+          "count": 52,
+          "sha256": "7383882e707264a6aabba7f14359d95f8469431018f4cf7082958d5ea768b166"
+        }
+      }
+    }
+  }
+}
