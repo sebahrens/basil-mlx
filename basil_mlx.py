@@ -2,6 +2,7 @@
 import argparse
 import math
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from types import MappingProxyType
 
@@ -252,23 +253,43 @@ def make_engine(name, *, checkpoint="base"):
     return MLXEngine(checkpoint=checkpoint)
 
 
-def configure_gated(engine, *, draft_cap=None, adaptive=False, device_sampler=False):
+def _validate_free_tuning(free_threshold, max_free):
+    if free_threshold is not None and not 0.0 <= free_threshold <= 2.0:
+        raise ValueError("--free-threshold must be between 0 and 2")
+    if max_free is not None and (type(max_free) is not int or not 1 <= max_free <= 32):
+        raise ValueError("--max-free must be an integer between 1 and 32")
+
+
+def configure_gated(engine, *, draft_cap=None, adaptive=False, device_sampler=False,
+                    free_threshold=None, max_free=None):
     """Configure one fresh engine. Adaptive state is created anew for each request."""
     if sum((draft_cap is not None, adaptive, device_sampler)) > 1:
         raise ValueError("select one draft or sampler option")
+    free_tuning = free_threshold is not None or max_free is not None
+    if free_tuning and (adaptive or device_sampler):
+        raise ValueError("free commit tuning is incompatible with adaptive drafting and device sampling")
+    _validate_free_tuning(free_threshold, max_free)
+
+    if draft_cap is not None:
+        engine.buckets = (draft_cap + 1,)
     if adaptive:
-        from functools import partial
         from inspect import signature
         from adaptive_draft import DraftPolicy
         from basil_infer import samplers
         if "draft_policy_factory" not in signature(samplers.generate_gated_orderfree).parameters:
             raise RuntimeError("Run python setup_basil.py to upgrade the pinned sampler")
         engine.gated_decoder = partial(samplers.generate_gated_orderfree, draft_policy_factory=DraftPolicy)
-    elif draft_cap is not None:
-        engine.buckets = (draft_cap + 1,)
     elif device_sampler:
         from device_sampler import generate_device
         engine.gated_decoder = generate_device
+    elif free_tuning:
+        from basil_infer import samplers
+        tuning = {}
+        if free_threshold is not None:
+            tuning.update(tau_free=free_threshold, gamma_free=free_threshold)
+        if max_free is not None:
+            tuning["max_free"] = max_free
+        engine.gated_decoder = partial(samplers.generate_gated_orderfree, **tuning)
 
 
 def decode(engine, prompt, *, mode, think, max_new_tokens):
@@ -279,7 +300,11 @@ def decode(engine, prompt, *, mode, think, max_new_tokens):
         raise ValueError("custom sampling requires gated_of")
     from basil_infer.samplers import DECODE_PRESETS
     ids = engine.inf.build_prompt(prompt, max_new_tokens, think=think) if isinstance(prompt, str) else list(prompt)
-    tokens, stats = decoder(engine, ids, max_new_tokens=max_new_tokens, **DECODE_PRESETS[mode][1])
+    preset = DECODE_PRESETS[mode][1]
+    if isinstance(decoder, partial):
+        # Explicit call keywords would override the decoder's bound tuning.
+        preset = {name: value for name, value in preset.items() if name not in decoder.keywords}
+    tokens, stats = decoder(engine, ids, max_new_tokens=max_new_tokens, **preset)
     return engine.inf.decode(tokens, skip_special_tokens=False), stats
 
 
@@ -304,11 +329,15 @@ def main(argv=None):
                         help="Pinned checkpoint to load (default: base)")
     parser.add_argument("--mode", choices=("gated_of", "prefix_eb", "lossless"), default="gated_of")
     tuning = parser.add_mutually_exclusive_group()
-    tuning.add_argument("--draft-cap", type=int, choices=(3, 5, 7, 11), default=None)
+    tuning.add_argument("--draft-cap", type=int, choices=(1, 2, 3, 5, 7, 11), default=None)
     tuning.add_argument("--adaptive-draft", action="store_true",
                         help="Adjust draft width within each gated request (fast or hybrid)")
     tuning.add_argument("--device-sampler", action="store_true",
                         help="Use GPU verification decisions (fast or hybrid, gated_of)")
+    parser.add_argument("--free-threshold", type=float, metavar="FLOAT",
+                        help="Set both free commit entropy thresholds from 0 to 2 (fast, gated_of)")
+    parser.add_argument("--max-free", type=int, metavar="INT",
+                        help="Limit free commits per iteration from 1 to 32 (fast, gated_of)")
     parser.add_argument("--think", action="store_true",
                         help="Generate a native reasoning block before the final answer")
     parser.add_argument("--seed", type=int, help="Reset the MLX and Torch seeds for each prompt")
@@ -321,6 +350,15 @@ def main(argv=None):
         args.engine not in ("fast", "hybrid") or args.mode != "gated_of"
     ):
         parser.error("adaptive drafting and device sampling require fast or hybrid with gated_of")
+    if args.free_threshold is not None or args.max_free is not None:
+        if args.engine != "fast" or args.mode != "gated_of":
+            parser.error("--free-threshold and --max-free require fast with gated_of")
+        if args.adaptive_draft or args.device_sampler:
+            parser.error("free commit tuning is incompatible with adaptive drafting and device sampling")
+        try:
+            _validate_free_tuning(args.free_threshold, args.max_free)
+        except ValueError as exc:
+            parser.error(str(exc))
     if args.seed is not None and not 0 <= args.seed < 2**32:
         parser.error("--seed must be between 0 and 4294967295")
 
@@ -332,7 +370,8 @@ def main(argv=None):
             started = perf_counter()
             engine = make_engine(args.engine, checkpoint=args.checkpoint)
             configure_gated(engine, draft_cap=args.draft_cap, adaptive=args.adaptive_draft,
-                            device_sampler=args.device_sampler)
+                            device_sampler=args.device_sampler, free_threshold=args.free_threshold,
+                            max_free=args.max_free)
             load_s = perf_counter() - started
         if args.seed is not None:
             mx.random.seed(args.seed)
