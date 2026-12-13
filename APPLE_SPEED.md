@@ -112,7 +112,7 @@ All arms used width one and standard gates. These short trials check feasibility
 
 ## Would a native host loop help?
 
-A [separate instrumented run](benchmarks/speed_profile.jsonl) of the 0.75 fused configuration on 24 prompts at seed 42 spent 9.607 of 9.907 seconds in explicit `mx.eval` calls. These calls include scheduling, execution and waits. The forward and cache columns include evaluation time. Time outside those two methods was 0.081 seconds. At unchanged evaluation time, removing all other work would take 1,743 tokens from 175.9 to 181.4 tokens/s. That estimate applies only to host overhead outside evaluation. A native engine that changes command scheduling, kernel fusion or the number of passes could change evaluation time as well. Neither Swift nor Rust was benchmarked.
+A [separate instrumented run](benchmarks/speed_profile.jsonl) of the 0.75 fused configuration on 24 prompts at seed 42 spent 9.607 of 9.907 seconds in explicit `mx.eval` calls. These calls include scheduling, execution and waits. The forward and cache columns include evaluation time. Time outside those two methods was 0.081 seconds. At unchanged evaluation time, removing all other work would take 1,743 tokens from 175.9 to 181.4 tokens/s. That estimate applies only to host overhead outside evaluation. A native engine that changes command scheduling, kernel fusion or the number of passes could change evaluation time as well. The [follow-up Swift sampler and Metal tests](NATIVE_SPEED.md) measure this directly for Swift. Rust remains untested.
 
 ## Reproduce
 
