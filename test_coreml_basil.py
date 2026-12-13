@@ -30,7 +30,8 @@ class RecordingCoreML(CoreMLEngine):
         self.calls.append((offset, self.cache_len, sigma, latent, generator))
         if not collect_kv:
             h = np.broadcast_to(tokens[..., None], (1, self.B_sz, self.hidden_size))
-            return h, None, []
+            c = np.zeros((1, 1, self.config.cond_dim), dtype=np.float16)
+            return h, c, []
         slots = []
         for slot, _ in enumerate(self.schedule):
             k = np.broadcast_to(tokens[:, None, :, None] + slot, (1, 2, self.B_sz, self._head_dim))
@@ -43,7 +44,7 @@ class RecordingCoreML(CoreMLEngine):
         class Output:
             def predict(self, inputs):
                 logits = np.zeros((1, 4, 64), dtype=np.float16)
-                ids = inputs["hidden"][..., 0, None]
+                ids = inputs["hidden"][..., 0, None].astype(np.int32)
                 np.put_along_axis(logits, ids, 4, axis=-1)
                 return {"logits": logits}
 
@@ -63,6 +64,22 @@ class CoreMLCacheTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "complete clean blocks"):
             engine.extend_cache(x0, 12)
         self.assertEqual(engine.cache_len, 8)
+
+    def test_prediction_inputs_own_contiguous_numpy_storage(self):
+        engine = RecordingCoreML()
+        tokens = torch.arange(8, dtype=torch.int32).reshape(2, 4).numpy()[1:]
+        latent = np.ones((1, 4, 8), dtype=np.float16)[..., ::2]
+        with patch.object(engine, "_model") as model:
+            engine._predict("stem", {"tokens": tokens, "latent": latent})
+
+        args = model.return_value.predict.call_args.args[0]
+        self.assertEqual(args["tokens"].dtype, np.int32)
+        self.assertEqual(args["latent"].dtype, np.float32)
+        for name, original in (("tokens", tokens), ("latent", latent)):
+            array = args[name]
+            self.assertIsNone(array.base)
+            self.assertTrue(array.flags.owndata and array.flags.c_contiguous)
+            np.testing.assert_equal(array, original)
 
     def test_prefill_can_retry_after_a_failed_block(self):
         engine = RecordingCoreML()

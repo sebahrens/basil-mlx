@@ -151,6 +151,15 @@ class CoreMLEngine:
             self._models[component] = self._ct.models.CompiledMLModel(str(path), compute_units=self._compute_unit)
         return self._models[component]
 
+    def _predict(self, component, inputs):
+        # Core ML can release inputs on a background queue after predict returns.
+        # Give the bridge arrays with no Torch tensor or other view owner to release.
+        owned = {
+            name: np.array(value, dtype=np.float32 if value.dtype == np.float16 else value.dtype, order="C", copy=True)
+            for name, value in inputs.items()
+        }
+        return self._model(component).predict(owned)
+
     def _components(self, *, include_output=True):
         components = ("stem", "recurrence", *range(self.config.n_layers))
         return (*components, "output") if include_output else components
@@ -259,7 +268,7 @@ class CoreMLEngine:
         features = np.concatenate((np.cos(sigma_phases), np.sin(sigma_phases)))[None, None].astype(np.float16)
         mask = np.zeros((1, 1, 1, self.max_seq), dtype=np.float16)
         mask[..., self.cache_len:self.prefix_capacity] = -np.inf
-        stem = self._model("stem").predict({
+        stem = self._predict("stem", {
             "tokens": tokens,
             "latent": self._empty_latent if latent is None else latent,
             "sigma_features": features,
@@ -275,12 +284,12 @@ class CoreMLEngine:
                 if iteration == 0:
                     noise_args = {} if generator is None else {"generator": generator}
                     noise = self.sample_recurrent_noise(self._hidden_shape, **noise_args)
-                    recurrence = self._model("recurrence").predict({"prelude": x, "noise": noise})
+                    recurrence = self._predict("recurrence", {"prelude": x, "noise": noise})
                     x, injection = recurrence["loop_state"], recurrence["injection"]
                 inputs["injection"] = injection
             prefix_k, prefix_v = (self._empty_kv, self._empty_kv) if self._cache is None else self._cache[slot]
             inputs.update(hidden=x, prefix_k=prefix_k, prefix_v=prefix_v)
-            result = self._model(layer).predict(inputs)
+            result = self._predict(layer, inputs)
             x = result["output_hidden"]
             if collect_kv:
                 kv.append((result["key"], result["value"]))
@@ -341,7 +350,7 @@ class CoreMLEngine:
             hidden, conditioning, _ = self._run_row(
                 tokens[i:i + 1], offset, sigma, previous, generator=generator,
             )
-            output = self._model("output").predict({"hidden": hidden, "conditioning": conditioning})
+            output = self._predict("output", {"hidden": hidden, "conditioning": conditioning})
             logits[i] = output["logits"][0]
             next_latent[i] = hidden[0]
         return torch.from_numpy(logits), torch.from_numpy(next_latent)
