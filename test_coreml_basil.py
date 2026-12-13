@@ -1,6 +1,7 @@
 """Cache tests and optional pinned-checkpoint validation for the Core ML runner."""
 
 import os
+import time
 import unittest
 from unittest.mock import patch
 
@@ -64,22 +65,6 @@ class CoreMLCacheTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "complete clean blocks"):
             engine.extend_cache(x0, 12)
         self.assertEqual(engine.cache_len, 8)
-
-    def test_prediction_inputs_own_contiguous_numpy_storage(self):
-        engine = RecordingCoreML()
-        tokens = torch.arange(8, dtype=torch.int32).reshape(2, 4).numpy()[1:]
-        latent = np.ones((1, 4, 8), dtype=np.float16)[..., ::2]
-        with patch.object(engine, "_model") as model:
-            engine._predict("stem", {"tokens": tokens, "latent": latent})
-
-        args = model.return_value.predict.call_args.args[0]
-        self.assertEqual(args["tokens"].dtype, np.int32)
-        self.assertEqual(args["latent"].dtype, np.float32)
-        for name, original in (("tokens", tokens), ("latent", latent)):
-            array = args[name]
-            self.assertIsNone(array.base)
-            self.assertTrue(array.flags.owndata and array.flags.c_contiguous)
-            np.testing.assert_equal(array, original)
 
     def test_prefill_can_retry_after_a_failed_block(self):
         engine = RecordingCoreML()
@@ -155,11 +140,15 @@ class CoreMLCheckpointTests(unittest.TestCase):
         self.assertTrue(all("GPU" not in plan["preferred_ops"] for plan in layers))
         self.assertTrue(all(plan["preferred_ops"].get("ANE", 0) for plan in layers))
 
-        torch.manual_seed(42)
-        text, stats = generate(engine, "What is 2+2?", max_new_tokens=4, think=False)
-        self.assertIsInstance(text, str)
-        self.assertGreater(stats.forward_passes, 0)
-        self.assertIn(stats.finish_reason, ("length", "stop"))
+        with patch("coremltools.models.CompiledMLModel.predict", side_effect=AssertionError("Python predict")):
+            for prompt in ("What is 2+2?", "What is 3+3?"):
+                torch.manual_seed(42)
+                text, stats = generate(engine, prompt, max_new_tokens=4, think=False)
+                self.assertIsInstance(text, str)
+                self.assertGreater(stats.forward_passes, 0)
+                self.assertIn(stats.finish_reason, ("length", "stop"))
+                # Let the execution streams release their retained inputs between requests.
+                time.sleep(1.5)
 
 
 if __name__ == "__main__":

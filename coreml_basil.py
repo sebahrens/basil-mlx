@@ -147,18 +147,22 @@ class CoreMLEngine:
 
     def _model(self, component):
         if component not in self._models:
-            path = self._compile(component)
-            self._models[component] = self._ct.models.CompiledMLModel(str(path), compute_units=self._compute_unit)
-        return self._models[component]
+            from coreml_native import NativeModel
 
-    def _predict(self, component, inputs):
-        # Core ML can release inputs on a background queue after predict returns.
-        # Give the bridge arrays with no Torch tensor or other view owner to release.
-        owned = {
-            name: np.array(value, dtype=np.float32 if value.dtype == np.float16 else value.dtype, order="C", copy=True)
-            for name, value in inputs.items()
-        }
-        return self._model(component).predict(owned)
+            path = self._compile(component)
+            if isinstance(component, int):
+                kv = (1, self.config.n_heads, self.B_sz, self._head_dim)
+                outputs = {"output_hidden": self._hidden_shape, "key": kv, "value": kv}
+            elif component == "stem":
+                outputs = {"hidden": self._hidden_shape, "conditioning": (1, 1, self.config.cond_dim)}
+            elif component == "recurrence":
+                outputs = {"injection": self._hidden_shape, "loop_state": self._hidden_shape}
+            else:
+                outputs = {"logits": (1, self.B_sz, self.config.vocab_size)}
+            self._models[component] = NativeModel(
+                path, cache_dir=self.cache_dir.parent.parent, compute_units=self.compute_units, output_shapes=outputs,
+            )
+        return self._models[component]
 
     def _components(self, *, include_output=True):
         components = ("stem", "recurrence", *range(self.config.n_layers))
@@ -268,7 +272,7 @@ class CoreMLEngine:
         features = np.concatenate((np.cos(sigma_phases), np.sin(sigma_phases)))[None, None].astype(np.float16)
         mask = np.zeros((1, 1, 1, self.max_seq), dtype=np.float16)
         mask[..., self.cache_len:self.prefix_capacity] = -np.inf
-        stem = self._predict("stem", {
+        stem = self._model("stem").predict({
             "tokens": tokens,
             "latent": self._empty_latent if latent is None else latent,
             "sigma_features": features,
@@ -284,12 +288,12 @@ class CoreMLEngine:
                 if iteration == 0:
                     noise_args = {} if generator is None else {"generator": generator}
                     noise = self.sample_recurrent_noise(self._hidden_shape, **noise_args)
-                    recurrence = self._predict("recurrence", {"prelude": x, "noise": noise})
+                    recurrence = self._model("recurrence").predict({"prelude": x, "noise": noise})
                     x, injection = recurrence["loop_state"], recurrence["injection"]
                 inputs["injection"] = injection
             prefix_k, prefix_v = (self._empty_kv, self._empty_kv) if self._cache is None else self._cache[slot]
             inputs.update(hidden=x, prefix_k=prefix_k, prefix_v=prefix_v)
-            result = self._predict(layer, inputs)
+            result = self._model(layer).predict(inputs)
             x = result["output_hidden"]
             if collect_kv:
                 kv.append((result["key"], result["value"]))
@@ -350,7 +354,7 @@ class CoreMLEngine:
             hidden, conditioning, _ = self._run_row(
                 tokens[i:i + 1], offset, sigma, previous, generator=generator,
             )
-            output = self._predict("output", {"hidden": hidden, "conditioning": conditioning})
+            output = self._model("output").predict({"hidden": hidden, "conditioning": conditioning})
             logits[i] = output["logits"][0]
             next_latent[i] = hidden[0]
         return torch.from_numpy(logits), torch.from_numpy(next_latent)
