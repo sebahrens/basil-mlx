@@ -43,7 +43,7 @@ class BatchEngine(MLXEngine):
             self.cache[slot] = (k, v)
         return mx.fast.scaled_dot_product_attention(q, k, v, scale=0.125)
 
-    def _backbone(self, tokens, block, sigma, latent, noise, rows, *, write):
+    def _backbone(self, tokens, block, sigma, latent, noise, rows, *, write, rotate=None):
         # Explicit recurrent noise keeps this path independent of MLX's global RNG.
         self._rows = mx.array(rows, dtype=mx.int32)
         self.batch_passes += 1
@@ -51,7 +51,8 @@ class BatchEngine(MLXEngine):
         if latent is not None:
             x = x + self.norm("loophole_norm", latent)
         conditioning = self.conditioning(sigma, x.dtype)
-        rotate = self.rotary(block * self.B_sz, self.B_sz, x.dtype)
+        if rotate is None:
+            rotate = self.rotary(block * self.B_sz, self.B_sz, x.dtype)
         mods = {}
         try:
             for slot, (layer, iteration) in enumerate(self.schedule):
