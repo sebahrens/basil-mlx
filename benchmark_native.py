@@ -95,12 +95,22 @@ def validate(trial, rows):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("trial", choices=(*TRIALS, "tasks", "combined-tasks"))
+    parser.add_argument("trial", choices=(*TRIALS, "tasks", "combined-tasks", "selected-tasks"))
     parser.add_argument("--datasets", type=Path, default=Path("../datasets"))
     parser.add_argument("output", type=Path)
     parser.add_argument("--verify", action="store_true")
     args = parser.parse_args()
-    if args.trial in ("tasks", "combined-tasks"):
+    if args.trial == "selected-tasks":
+        from benchmark_speed_tasks import run_tasks, summarize as summarize_tasks
+        control = args.output.with_name("native_tasks.jsonl")
+        if not control.is_file():
+            parser.error("selected-tasks requires the saved native_tasks.jsonl in the output directory")
+        if not args.verify:
+            engines = build(("swift_lookup125",))
+            measure(engines["swift_lookup125"], suite("tasks")[0], 0, 64)
+            run_tasks(engines, args.datasets, args.output)
+        summarize_tasks([control, args.output], "control", (*TASKS, "swift_lookup125"))
+    elif args.trial in ("tasks", "combined-tasks"):
         arms = TASKS if args.trial == "tasks" else TRIALS["combined"]
         from benchmark_speed_tasks import run_tasks, summarize as summarize_tasks
         if not args.verify:

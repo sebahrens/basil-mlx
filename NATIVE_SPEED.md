@@ -43,7 +43,7 @@ Swift improved throughput by 3.7% in this comparison. All seven arms processed 1
 
 The combined run reached 170.29 tokens/s at 0.75 (20/48) and 197.54 at 1.25 with early stopping (18/48). Both had 13 capped responses. The corresponding controls were measured separately.
 
-The [final paired run](benchmarks/native_selected.jsonl) combines Swift with the residual and GELU kernels, keeping the original scheduling and separate conditioning projections. At 1.25 with early stopping it reached **201.55 tokens/s** versus **195.72** for the same policy on the fused AdaLN control. All 48 answers matched, with 18 correct and 13 capped. Compared with the 0.75 policy, two fewer answers were correct. This final combination was measured on the short suite only.
+The [final paired run](benchmarks/native_selected.jsonl) combines Swift with the residual and GELU kernels, keeping the original scheduling and separate conditioning projections. At 1.25 with early stopping it reached **201.55 tokens/s** versus **195.72** for the same policy on the fused AdaLN control. All 48 answers matched, with 18 correct and 13 capped. Compared with the 0.75 policy, two fewer answers were correct. The [development follow-up](benchmarks/native_selected_tasks.jsonl) reuses the saved 1.25 control.
 
 ```bash
 python basil_mlx.py --engine lookup --swift-sampler --draft-cap 1 --free-threshold 1.25 \
@@ -83,6 +83,9 @@ The [development trial](benchmarks/native_tasks.jsonl) uses 12 prompts each from
 | Fused INT8 1.25 | 217.27 | 9 | 3 | 0 | 2 | 4 | 17 |
 | Combined BF16 0.75 | 162.43 | 11 | 3 | 0 | 4 | 4 | 17 |
 | Combined BF16 1.25 | 188.71 | 11 | 4 | 0 | 3 | 4 | 18 |
+| Swift and GELU lookup BF16 1.25 | 193.09 | 11 | 4 | 0 | 3 | 4 | 18 |
+
+The final Swift run matched all 48 answer hashes for the corresponding BF16 1.25 control. It fell short of 200 tokens/s on this suite.
 
 INT8 at 0.75 gained one GSM8K answer, with 28/48 outputs identical to BF16. That small sample and the high number of capped answers limit conclusions about general quality. All configurations remain experimental.
 
@@ -92,8 +95,8 @@ Use the [quality setup](QUALITY.md) for the task datasets. Each trial writes a f
 
 ```bash
 mkdir -p runs
-for trial in engines policy precision combined selected tasks combined-tasks; do
-  python benchmark_native.py "$trial" "runs/$trial.jsonl" --datasets ../datasets
+for trial in engines policy precision combined selected tasks combined-tasks selected-tasks; do
+  python benchmark_native.py "$trial" "runs/native_${trial//-/_}.jsonl" --datasets ../datasets
 done
 python -m unittest test_native
 ```

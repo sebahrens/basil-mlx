@@ -65,6 +65,8 @@ class NativeRecords(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     validate(trial, rows[:-1] + [rows[0]])
             summarize([ROOT / "native_tasks.jsonl"], "control", TASKS)
+            summarize([ROOT / "native_tasks.jsonl", ROOT / "native_selected_tasks.jsonl"],
+                      "control", (*TASKS, "swift_lookup125"))
             summarize([ROOT / "native_combined_tasks.jsonl"], "stack", TRIALS["combined"])
 
     def test_runtime_only_changes_retain_archived_outputs(self):
@@ -80,6 +82,7 @@ class NativeRecords(unittest.TestCase):
         self.assertEqual(signature("precision", "packed8"), signature("precision", "fused8"))
         self.assertEqual(signature("policy", "control"), signature("policy", "stop"))
         self.assertEqual(signature("selected", "125"), signature("selected", "swift_lookup125"))
+        self.assertEqual(signature("tasks", "125"), signature("selected_tasks", "swift_lookup125"))
         for ref, variant in (("control", "stack"), ("125", "stack125")):
             self.assertEqual(signature("policy", ref), signature("combined", variant))
             self.assertEqual(signature("tasks", ref), signature("combined_tasks", variant))
