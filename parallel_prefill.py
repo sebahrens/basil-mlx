@@ -19,6 +19,7 @@ from compare_mlx import compare
 class ParallelPrefillEngine(MLXEngine):
     chunk_tokens = 256
     mask_bytes = 1 << 20
+    min_parallel_tokens = 0
 
     def reset_cache(self):
         super().reset_cache()
@@ -46,6 +47,8 @@ class ParallelPrefillEngine(MLXEngine):
             return 0
         if target_len % self.B_sz or target_len > min(self.max_seq, x0.shape[1]):
             raise ValueError("prefill target must be a complete block within the input and context")
+        if target_len - self.cache_len < self.min_parallel_tokens:
+            return super().extend_cache(x0, target_len)
         # The Boolean mask is shared across layers and carries no batch or head
         # dimensions. A one-block chunk can use ordinary unmasked attention.
         blocks = min(self.chunk_tokens, self.mask_bytes // target_len) // self.B_sz
