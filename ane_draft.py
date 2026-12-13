@@ -1,7 +1,8 @@
 """Experimental Core ML proposals with gated MLX verification.
 
-Core ML sees the available GPU prefix while MLX extends its cache. Its draft
-is verified at the actual block offset against the complete GPU prefix.
+Core ML sees the available GPU prefix while MLX extends its cache. The
+prompt-aware option waits for the full prompt prefix before the first draft.
+MLX verifies each draft at the actual block offset against its complete prefix.
 """
 
 from concurrent.futures import ThreadPoolExecutor
@@ -32,12 +33,12 @@ class ANEDraftStats(HybridStats):
 
 
 @torch.no_grad()
-def _propose(drafter, cache, noisy, block, alpha, start, end, count, generator):
+def _propose(drafter, cache, noisy, block, alpha, start, end, count, generator, *, allow_partial_prefix):
     if cache is not None:
         drafter.load_cache(cache)
     predict_start = perf_counter()
     logits, _ = drafter.forward_logits(
-        noisy, block, alpha, None, allow_partial_prefix=True, generator=generator,
+        noisy, block, alpha, None, allow_partial_prefix=allow_partial_prefix, generator=generator,
     )
     predict_end = perf_counter()
     confidence, drawn = logits[0, start:end].softmax(dim=-1).max(dim=-1)
@@ -78,6 +79,7 @@ def generate_ane_draft(
     *,
     max_new_tokens=1024,
     ane_draft_k=4,
+    prompt_aware=False,
     k_min=3,
     k_max=11,
     tau_of=0.80,
@@ -95,6 +97,7 @@ def generate_ane_draft(
     ID must match the corresponding MLX verifier row, which also applies the
     confidence and entropy gates before allowing an out-of-order commit. The
     first rejected row supplies the continuation prediction and GPU latent.
+    Set `prompt_aware` to prefill the prompt before drafting the first block.
     """
     begin = perf_counter()
     stats = ANEDraftStats()
@@ -139,10 +142,15 @@ def generate_ane_draft(
     ], dtype=mx.float32)
     generated = []
     next_prefix = ()
+    first_block = prompt_len // block_size
     last_block = (end_pos - 1) // block_size
+    if prompt_aware and first_block:
+        prefill_start = perf_counter()
+        stats.forward_passes += gpu.extend_cache(x0, first_block * block_size)
+        stats.gpu_prefill_s += perf_counter() - prefill_start
 
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="basil-coreml-draft") as executor:
-        for block in range(prompt_len // block_size, last_block + 1):
+        for block in range(first_block, last_block + 1):
             lo, hi = block * block_size, (block + 1) * block_size
             start = max(prompt_len - lo, len(next_prefix))
             end = min(end_pos - lo, block_size)
@@ -161,13 +169,14 @@ def generate_ane_draft(
                 future = executor.submit(
                     _propose, drafter, cache, noisy, block,
                     host_alphas[:1].reshape(1, 1), start, end, draft_count, draft_generator,
+                    allow_partial_prefix=not (prompt_aware and block == first_block),
                 )
 
-            prefill_start = perf_counter()
+            prefill_start = prefill_end = perf_counter()
             if gpu.cache_len < lo:
                 stats.forward_passes += gpu.extend_cache(x0, lo)
-            prefill_end = perf_counter()
-            stats.gpu_prefill_s += prefill_end - prefill_start
+                prefill_end = perf_counter()
+                stats.gpu_prefill_s += prefill_end - prefill_start
 
             external = future is not None
             initial = not external

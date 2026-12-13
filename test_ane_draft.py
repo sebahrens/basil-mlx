@@ -100,6 +100,41 @@ class ANEDraftTest(TestCase):
         self.assertGreater(stats.ane_overlap_s, 0)
         self.assertEqual(stats.total_accepted, 7)
 
+    def test_prompt_aware_draft_uses_the_full_first_prefix_and_overlaps_later_blocks(self):
+        gpu, drafter = GPU(), CoreML()
+        start_second_draft = Event()
+        finish_second_prefill = Event()
+        extend_cache = gpu.extend_cache
+        forward_logits = drafter.forward_logits
+
+        def extend(x0, target_len):
+            if target_len == 8 and not start_second_draft.wait(timeout=5):
+                raise AssertionError("second prefill did not overlap its draft")
+            blocks = extend_cache(x0, target_len)
+            if target_len == 8:
+                finish_second_prefill.set()
+            return blocks
+
+        def propose(tokens, block, alpha, latent, **kwargs):
+            if block == 2:
+                start_second_draft.set()
+                if not finish_second_prefill.wait(timeout=5):
+                    raise AssertionError("second draft did not overlap its prefill")
+            return forward_logits(tokens, block, alpha, latent, **kwargs)
+
+        with (
+            patch("ane_draft._forward", side_effect=GPU.forward),
+            patch.object(gpu, "extend_cache", side_effect=extend),
+            patch.object(drafter, "forward_logits", side_effect=propose),
+        ):
+            tokens, stats = generate_ane_draft(
+                gpu, drafter, [7, 8, 9, 10, 11], max_new_tokens=7, prompt_aware=True,
+            )
+        self.assertEqual(tokens, [21, 22, 23, 20, 21, 22, 23])
+        self.assertEqual(drafter.calls, [(1, 4, False), (2, 4, True)])
+        self.assertEqual(stats.ane_prefix_tokens, 8)
+        self.assertGreater(stats.ane_overlap_s, 0)
+
     def test_rejects_wrong_id_and_carries_the_first_rejected_rows_latent(self):
         gpu, drafter = GPU(), CoreML(wrong=True)
         with patch("ane_draft._forward", side_effect=GPU.forward):
